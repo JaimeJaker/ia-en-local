@@ -1,0 +1,1970 @@
+{
+  "audio": "audios/04_conclusiones.wav",
+  "duracion": 135.686,
+  "segmentos": [
+    {
+      "inicio": 0.0,
+      "fin": 3.88,
+      "texto": "Ahora para hacer con lo que vimos en los experimentos y las revoluciones principales.",
+      "palabras": [
+        {
+          "inicio": 0.0,
+          "fin": 0.58,
+          "texto": " Ahora"
+        },
+        {
+          "inicio": 0.58,
+          "fin": 0.86,
+          "texto": " para"
+        },
+        {
+          "inicio": 0.86,
+          "fin": 1.04,
+          "texto": " hacer"
+        },
+        {
+          "inicio": 1.04,
+          "fin": 1.26,
+          "texto": " con"
+        },
+        {
+          "inicio": 1.26,
+          "fin": 1.36,
+          "texto": " lo"
+        },
+        {
+          "inicio": 1.36,
+          "fin": 1.46,
+          "texto": " que"
+        },
+        {
+          "inicio": 1.46,
+          "fin": 1.6,
+          "texto": " vimos"
+        },
+        {
+          "inicio": 1.6,
+          "fin": 1.72,
+          "texto": " en"
+        },
+        {
+          "inicio": 1.72,
+          "fin": 1.82,
+          "texto": " los"
+        },
+        {
+          "inicio": 1.82,
+          "fin": 2.48,
+          "texto": " experimentos"
+        },
+        {
+          "inicio": 2.48,
+          "fin": 2.82,
+          "texto": " y"
+        },
+        {
+          "inicio": 2.82,
+          "fin": 3.04,
+          "texto": " las"
+        },
+        {
+          "inicio": 3.04,
+          "fin": 3.34,
+          "texto": " revoluciones"
+        },
+        {
+          "inicio": 3.34,
+          "fin": 3.88,
+          "texto": " principales."
+        }
+      ]
+    },
+    {
+      "inicio": 4.64,
+      "fin": 11.82,
+      "texto": "Si miramos el esquema de la torre densidad, las capas líquidas se acomodan de mayor a mayor densidad, desde fondo hacia arriba.",
+      "palabras": [
+        {
+          "inicio": 4.64,
+          "fin": 4.88,
+          "texto": " Si"
+        },
+        {
+          "inicio": 4.88,
+          "fin": 5.14,
+          "texto": " miramos"
+        },
+        {
+          "inicio": 5.14,
+          "fin": 5.34,
+          "texto": " el"
+        },
+        {
+          "inicio": 5.34,
+          "fin": 5.58,
+          "texto": " esquema"
+        },
+        {
+          "inicio": 5.58,
+          "fin": 5.74,
+          "texto": " de"
+        },
+        {
+          "inicio": 5.74,
+          "fin": 5.8,
+          "texto": " la"
+        },
+        {
+          "inicio": 5.8,
+          "fin": 6.0,
+          "texto": " torre"
+        },
+        {
+          "inicio": 6.0,
+          "fin": 6.5,
+          "texto": " densidad,"
+        },
+        {
+          "inicio": 6.94,
+          "fin": 7.06,
+          "texto": " las"
+        },
+        {
+          "inicio": 7.06,
+          "fin": 7.52,
+          "texto": " capas"
+        },
+        {
+          "inicio": 7.52,
+          "fin": 7.98,
+          "texto": " líquidas"
+        },
+        {
+          "inicio": 7.98,
+          "fin": 8.26,
+          "texto": " se"
+        },
+        {
+          "inicio": 8.26,
+          "fin": 8.76,
+          "texto": " acomodan"
+        },
+        {
+          "inicio": 8.76,
+          "fin": 9.08,
+          "texto": " de"
+        },
+        {
+          "inicio": 9.08,
+          "fin": 9.4,
+          "texto": " mayor"
+        },
+        {
+          "inicio": 9.4,
+          "fin": 9.54,
+          "texto": " a"
+        },
+        {
+          "inicio": 9.54,
+          "fin": 9.72,
+          "texto": " mayor"
+        },
+        {
+          "inicio": 9.72,
+          "fin": 10.4,
+          "texto": " densidad,"
+        },
+        {
+          "inicio": 10.58,
+          "fin": 10.7,
+          "texto": " desde"
+        },
+        {
+          "inicio": 10.7,
+          "fin": 11.16,
+          "texto": " fondo"
+        },
+        {
+          "inicio": 11.16,
+          "fin": 11.5,
+          "texto": " hacia"
+        },
+        {
+          "inicio": 11.5,
+          "fin": 11.82,
+          "texto": " arriba."
+        }
+      ]
+    },
+    {
+      "inicio": 12.3,
+      "fin": 18.38,
+      "texto": "Miel, jabón, líquido verde, agua teñida, de rojo, aceite vegetal, alcohol en su parte superior.",
+      "palabras": [
+        {
+          "inicio": 12.3,
+          "fin": 12.46,
+          "texto": " Miel,"
+        },
+        {
+          "inicio": 12.66,
+          "fin": 13.0,
+          "texto": " jabón,"
+        },
+        {
+          "inicio": 13.28,
+          "fin": 13.46,
+          "texto": " líquido"
+        },
+        {
+          "inicio": 13.46,
+          "fin": 13.8,
+          "texto": " verde,"
+        },
+        {
+          "inicio": 14.12,
+          "fin": 14.24,
+          "texto": " agua"
+        },
+        {
+          "inicio": 14.24,
+          "fin": 14.76,
+          "texto": " teñida,"
+        },
+        {
+          "inicio": 15.08,
+          "fin": 15.14,
+          "texto": " de"
+        },
+        {
+          "inicio": 15.14,
+          "fin": 15.52,
+          "texto": " rojo,"
+        },
+        {
+          "inicio": 15.84,
+          "fin": 16.02,
+          "texto": " aceite"
+        },
+        {
+          "inicio": 16.02,
+          "fin": 16.58,
+          "texto": " vegetal,"
+        },
+        {
+          "inicio": 17.04,
+          "fin": 17.38,
+          "texto": " alcohol"
+        },
+        {
+          "inicio": 17.38,
+          "fin": 17.58,
+          "texto": " en"
+        },
+        {
+          "inicio": 17.58,
+          "fin": 17.76,
+          "texto": " su"
+        },
+        {
+          "inicio": 17.76,
+          "fin": 17.94,
+          "texto": " parte"
+        },
+        {
+          "inicio": 17.94,
+          "fin": 18.38,
+          "texto": " superior."
+        }
+      ]
+    },
+    {
+      "inicio": 18.96,
+      "fin": 22.98,
+      "texto": "Esto funciona porque la huya del alconsos polare y misisibles entre sí.",
+      "palabras": [
+        {
+          "inicio": 18.96,
+          "fin": 19.2,
+          "texto": " Esto"
+        },
+        {
+          "inicio": 19.2,
+          "fin": 19.64,
+          "texto": " funciona"
+        },
+        {
+          "inicio": 19.64,
+          "fin": 19.98,
+          "texto": " porque"
+        },
+        {
+          "inicio": 19.98,
+          "fin": 20.22,
+          "texto": " la"
+        },
+        {
+          "inicio": 20.22,
+          "fin": 20.38,
+          "texto": " huya"
+        },
+        {
+          "inicio": 20.38,
+          "fin": 20.52,
+          "texto": " del"
+        },
+        {
+          "inicio": 20.52,
+          "fin": 21.06,
+          "texto": " alconsos"
+        },
+        {
+          "inicio": 21.06,
+          "fin": 21.44,
+          "texto": " polare"
+        },
+        {
+          "inicio": 21.44,
+          "fin": 21.7,
+          "texto": " y"
+        },
+        {
+          "inicio": 21.7,
+          "fin": 22.3,
+          "texto": " misisibles"
+        },
+        {
+          "inicio": 22.3,
+          "fin": 22.7,
+          "texto": " entre"
+        },
+        {
+          "inicio": 22.7,
+          "fin": 22.98,
+          "texto": " sí."
+        }
+      ]
+    },
+    {
+      "inicio": 22.98,
+      "fin": 29.94,
+      "texto": "Así que la aceite, al hacer apolar, actúa con una vera temporal que se atrasa y se mezcla de inmediato.",
+      "palabras": [
+        {
+          "inicio": 22.98,
+          "fin": 23.56,
+          "texto": " Así"
+        },
+        {
+          "inicio": 23.56,
+          "fin": 23.84,
+          "texto": " que"
+        },
+        {
+          "inicio": 23.84,
+          "fin": 24.02,
+          "texto": " la"
+        },
+        {
+          "inicio": 24.02,
+          "fin": 24.4,
+          "texto": " aceite,"
+        },
+        {
+          "inicio": 24.62,
+          "fin": 24.7,
+          "texto": " al"
+        },
+        {
+          "inicio": 24.7,
+          "fin": 24.84,
+          "texto": " hacer"
+        },
+        {
+          "inicio": 24.84,
+          "fin": 25.7,
+          "texto": " apolar,"
+        },
+        {
+          "inicio": 26.14,
+          "fin": 26.44,
+          "texto": " actúa"
+        },
+        {
+          "inicio": 26.44,
+          "fin": 26.66,
+          "texto": " con"
+        },
+        {
+          "inicio": 26.66,
+          "fin": 26.82,
+          "texto": " una"
+        },
+        {
+          "inicio": 26.82,
+          "fin": 27.04,
+          "texto": " vera"
+        },
+        {
+          "inicio": 27.04,
+          "fin": 27.5,
+          "texto": " temporal"
+        },
+        {
+          "inicio": 27.5,
+          "fin": 27.78,
+          "texto": " que"
+        },
+        {
+          "inicio": 27.78,
+          "fin": 27.92,
+          "texto": " se"
+        },
+        {
+          "inicio": 27.92,
+          "fin": 28.54,
+          "texto": " atrasa"
+        },
+        {
+          "inicio": 28.54,
+          "fin": 28.74,
+          "texto": " y"
+        },
+        {
+          "inicio": 28.74,
+          "fin": 28.88,
+          "texto": " se"
+        },
+        {
+          "inicio": 28.88,
+          "fin": 29.22,
+          "texto": " mezcla"
+        },
+        {
+          "inicio": 29.22,
+          "fin": 29.48,
+          "texto": " de"
+        },
+        {
+          "inicio": 29.48,
+          "fin": 29.94,
+          "texto": " inmediato."
+        }
+      ]
+    },
+    {
+      "inicio": 30.44,
+      "fin": 35.74,
+      "texto": "Sin embargo, con el tiempo por difusión o interacción entre los tensos activos del jabón,",
+      "palabras": [
+        {
+          "inicio": 30.44,
+          "fin": 30.68,
+          "texto": " Sin"
+        },
+        {
+          "inicio": 30.68,
+          "fin": 31.02,
+          "texto": " embargo,"
+        },
+        {
+          "inicio": 31.22,
+          "fin": 31.3,
+          "texto": " con"
+        },
+        {
+          "inicio": 31.3,
+          "fin": 31.48,
+          "texto": " el"
+        },
+        {
+          "inicio": 31.48,
+          "fin": 31.92,
+          "texto": " tiempo"
+        },
+        {
+          "inicio": 31.92,
+          "fin": 32.5,
+          "texto": " por"
+        },
+        {
+          "inicio": 32.5,
+          "fin": 33.04,
+          "texto": " difusión"
+        },
+        {
+          "inicio": 33.04,
+          "fin": 33.22,
+          "texto": " o"
+        },
+        {
+          "inicio": 33.22,
+          "fin": 33.8,
+          "texto": " interacción"
+        },
+        {
+          "inicio": 33.8,
+          "fin": 34.06,
+          "texto": " entre"
+        },
+        {
+          "inicio": 34.06,
+          "fin": 34.24,
+          "texto": " los"
+        },
+        {
+          "inicio": 34.24,
+          "fin": 34.8,
+          "texto": " tensos"
+        },
+        {
+          "inicio": 34.8,
+          "fin": 35.22,
+          "texto": " activos"
+        },
+        {
+          "inicio": 35.22,
+          "fin": 35.36,
+          "texto": " del"
+        },
+        {
+          "inicio": 35.36,
+          "fin": 35.74,
+          "texto": " jabón,"
+        }
+      ]
+    },
+    {
+      "inicio": 36.52,
+      "fin": 40.0,
+      "texto": "las interfazes pueden cambiar y no son permanentes.",
+      "palabras": [
+        {
+          "inicio": 36.52,
+          "fin": 36.62,
+          "texto": " las"
+        },
+        {
+          "inicio": 36.62,
+          "fin": 37.36,
+          "texto": " interfazes"
+        },
+        {
+          "inicio": 37.36,
+          "fin": 37.62,
+          "texto": " pueden"
+        },
+        {
+          "inicio": 37.62,
+          "fin": 38.1,
+          "texto": " cambiar"
+        },
+        {
+          "inicio": 38.1,
+          "fin": 38.48,
+          "texto": " y"
+        },
+        {
+          "inicio": 38.48,
+          "fin": 38.78,
+          "texto": " no"
+        },
+        {
+          "inicio": 38.78,
+          "fin": 39.4,
+          "texto": " son"
+        },
+        {
+          "inicio": 39.4,
+          "fin": 40.0,
+          "texto": " permanentes."
+        }
+      ]
+    },
+    {
+      "inicio": 40.4,
+      "fin": 45.02,
+      "texto": "También vimos que la vicosidad y la forma de beter influyen mucho.",
+      "palabras": [
+        {
+          "inicio": 40.4,
+          "fin": 40.76,
+          "texto": " También"
+        },
+        {
+          "inicio": 40.76,
+          "fin": 41.04,
+          "texto": " vimos"
+        },
+        {
+          "inicio": 41.04,
+          "fin": 41.32,
+          "texto": " que"
+        },
+        {
+          "inicio": 41.32,
+          "fin": 41.52,
+          "texto": " la"
+        },
+        {
+          "inicio": 41.52,
+          "fin": 42.12,
+          "texto": " vicosidad"
+        },
+        {
+          "inicio": 42.12,
+          "fin": 42.56,
+          "texto": " y"
+        },
+        {
+          "inicio": 42.56,
+          "fin": 43.22,
+          "texto": " la"
+        },
+        {
+          "inicio": 43.22,
+          "fin": 43.6,
+          "texto": " forma"
+        },
+        {
+          "inicio": 43.6,
+          "fin": 43.9,
+          "texto": " de"
+        },
+        {
+          "inicio": 43.9,
+          "fin": 44.16,
+          "texto": " beter"
+        },
+        {
+          "inicio": 44.16,
+          "fin": 44.68,
+          "texto": " influyen"
+        },
+        {
+          "inicio": 44.68,
+          "fin": 45.02,
+          "texto": " mucho."
+        }
+      ]
+    },
+    {
+      "inicio": 45.64,
+      "fin": 50.14,
+      "texto": "Al echar los líquidos de espacio y con apoyo se reduce la turbulencia.",
+      "palabras": [
+        {
+          "inicio": 45.64,
+          "fin": 45.84,
+          "texto": " Al"
+        },
+        {
+          "inicio": 45.84,
+          "fin": 46.1,
+          "texto": " echar"
+        },
+        {
+          "inicio": 46.1,
+          "fin": 46.32,
+          "texto": " los"
+        },
+        {
+          "inicio": 46.32,
+          "fin": 46.7,
+          "texto": " líquidos"
+        },
+        {
+          "inicio": 46.7,
+          "fin": 47.0,
+          "texto": " de"
+        },
+        {
+          "inicio": 47.0,
+          "fin": 47.42,
+          "texto": " espacio"
+        },
+        {
+          "inicio": 47.42,
+          "fin": 47.82,
+          "texto": " y"
+        },
+        {
+          "inicio": 47.82,
+          "fin": 47.94,
+          "texto": " con"
+        },
+        {
+          "inicio": 47.94,
+          "fin": 48.32,
+          "texto": " apoyo"
+        },
+        {
+          "inicio": 48.32,
+          "fin": 49.0,
+          "texto": " se"
+        },
+        {
+          "inicio": 49.0,
+          "fin": 49.26,
+          "texto": " reduce"
+        },
+        {
+          "inicio": 49.26,
+          "fin": 49.52,
+          "texto": " la"
+        },
+        {
+          "inicio": 49.52,
+          "fin": 50.14,
+          "texto": " turbulencia."
+        }
+      ]
+    },
+    {
+      "inicio": 50.14,
+      "fin": 54.28,
+      "texto": "Además, el recipiente marcó la diferencia entre los dos ensayos,",
+      "palabras": [
+        {
+          "inicio": 50.14,
+          "fin": 50.74,
+          "texto": " Además,"
+        },
+        {
+          "inicio": 51.24,
+          "fin": 51.4,
+          "texto": " el"
+        },
+        {
+          "inicio": 51.4,
+          "fin": 51.92,
+          "texto": " recipiente"
+        },
+        {
+          "inicio": 51.92,
+          "fin": 52.3,
+          "texto": " marcó"
+        },
+        {
+          "inicio": 52.3,
+          "fin": 52.38,
+          "texto": " la"
+        },
+        {
+          "inicio": 52.38,
+          "fin": 52.9,
+          "texto": " diferencia"
+        },
+        {
+          "inicio": 52.9,
+          "fin": 53.24,
+          "texto": " entre"
+        },
+        {
+          "inicio": 53.24,
+          "fin": 53.44,
+          "texto": " los"
+        },
+        {
+          "inicio": 53.44,
+          "fin": 53.6,
+          "texto": " dos"
+        },
+        {
+          "inicio": 53.6,
+          "fin": 54.28,
+          "texto": " ensayos,"
+        }
+      ]
+    },
+    {
+      "inicio": 54.46,
+      "fin": 63.04,
+      "texto": "el frasco, el virus transparente y el mayor diámetro que permite disipar a mayor energía del vertido con mayor claridad de las capas.",
+      "palabras": [
+        {
+          "inicio": 54.46,
+          "fin": 54.62,
+          "texto": " el"
+        },
+        {
+          "inicio": 54.62,
+          "fin": 55.22,
+          "texto": " frasco,"
+        },
+        {
+          "inicio": 55.46,
+          "fin": 55.54,
+          "texto": " el"
+        },
+        {
+          "inicio": 55.54,
+          "fin": 55.72,
+          "texto": " virus"
+        },
+        {
+          "inicio": 55.72,
+          "fin": 56.46,
+          "texto": " transparente"
+        },
+        {
+          "inicio": 56.46,
+          "fin": 56.56,
+          "texto": " y"
+        },
+        {
+          "inicio": 56.56,
+          "fin": 56.66,
+          "texto": " el"
+        },
+        {
+          "inicio": 56.66,
+          "fin": 56.96,
+          "texto": " mayor"
+        },
+        {
+          "inicio": 56.96,
+          "fin": 57.62,
+          "texto": " diámetro"
+        },
+        {
+          "inicio": 57.62,
+          "fin": 57.9,
+          "texto": " que"
+        },
+        {
+          "inicio": 57.9,
+          "fin": 58.28,
+          "texto": " permite"
+        },
+        {
+          "inicio": 58.28,
+          "fin": 59.14,
+          "texto": " disipar"
+        },
+        {
+          "inicio": 59.14,
+          "fin": 59.32,
+          "texto": " a"
+        },
+        {
+          "inicio": 59.32,
+          "fin": 59.52,
+          "texto": " mayor"
+        },
+        {
+          "inicio": 59.52,
+          "fin": 60.04,
+          "texto": " energía"
+        },
+        {
+          "inicio": 60.04,
+          "fin": 61.0,
+          "texto": " del"
+        },
+        {
+          "inicio": 61.0,
+          "fin": 61.42,
+          "texto": " vertido"
+        },
+        {
+          "inicio": 61.42,
+          "fin": 61.76,
+          "texto": " con"
+        },
+        {
+          "inicio": 61.76,
+          "fin": 61.92,
+          "texto": " mayor"
+        },
+        {
+          "inicio": 61.92,
+          "fin": 62.36,
+          "texto": " claridad"
+        },
+        {
+          "inicio": 62.36,
+          "fin": 62.52,
+          "texto": " de"
+        },
+        {
+          "inicio": 62.52,
+          "fin": 62.62,
+          "texto": " las"
+        },
+        {
+          "inicio": 62.62,
+          "fin": 63.04,
+          "texto": " capas."
+        }
+      ]
+    },
+    {
+      "inicio": 63.54,
+      "fin": 69.66,
+      "texto": "Mientras el vaso plástico o tranlúcido es más estrecho y fue más difícil extinguir en la zona superior",
+      "palabras": [
+        {
+          "inicio": 63.54,
+          "fin": 63.78,
+          "texto": " Mientras"
+        },
+        {
+          "inicio": 63.78,
+          "fin": 64.0,
+          "texto": " el"
+        },
+        {
+          "inicio": 64.0,
+          "fin": 64.2,
+          "texto": " vaso"
+        },
+        {
+          "inicio": 64.2,
+          "fin": 64.5,
+          "texto": " plástico"
+        },
+        {
+          "inicio": 64.5,
+          "fin": 64.68,
+          "texto": " o"
+        },
+        {
+          "inicio": 64.68,
+          "fin": 65.16,
+          "texto": " tranlúcido"
+        },
+        {
+          "inicio": 65.16,
+          "fin": 65.64,
+          "texto": " es"
+        },
+        {
+          "inicio": 65.64,
+          "fin": 65.76,
+          "texto": " más"
+        },
+        {
+          "inicio": 65.76,
+          "fin": 66.46,
+          "texto": " estrecho"
+        },
+        {
+          "inicio": 66.46,
+          "fin": 66.98,
+          "texto": " y"
+        },
+        {
+          "inicio": 66.98,
+          "fin": 67.22,
+          "texto": " fue"
+        },
+        {
+          "inicio": 67.22,
+          "fin": 67.52,
+          "texto": " más"
+        },
+        {
+          "inicio": 67.52,
+          "fin": 67.84,
+          "texto": " difícil"
+        },
+        {
+          "inicio": 67.84,
+          "fin": 68.5,
+          "texto": " extinguir"
+        },
+        {
+          "inicio": 68.5,
+          "fin": 68.92,
+          "texto": " en"
+        },
+        {
+          "inicio": 68.92,
+          "fin": 69.04,
+          "texto": " la"
+        },
+        {
+          "inicio": 69.04,
+          "fin": 69.24,
+          "texto": " zona"
+        },
+        {
+          "inicio": 69.24,
+          "fin": 69.66,
+          "texto": " superior"
+        }
+      ]
+    },
+    {
+      "inicio": 69.66,
+      "fin": 74.32,
+      "texto": "que se anotaron pestañas turbulencias como tono rosado arriba.",
+      "palabras": [
+        {
+          "inicio": 69.66,
+          "fin": 70.0,
+          "texto": " que"
+        },
+        {
+          "inicio": 70.0,
+          "fin": 70.12,
+          "texto": " se"
+        },
+        {
+          "inicio": 70.12,
+          "fin": 70.48,
+          "texto": " anotaron"
+        },
+        {
+          "inicio": 70.48,
+          "fin": 71.14,
+          "texto": " pestañas"
+        },
+        {
+          "inicio": 71.14,
+          "fin": 71.72,
+          "texto": " turbulencias"
+        },
+        {
+          "inicio": 71.72,
+          "fin": 72.12,
+          "texto": " como"
+        },
+        {
+          "inicio": 72.12,
+          "fin": 73.62,
+          "texto": " tono"
+        },
+        {
+          "inicio": 73.62,
+          "fin": 73.98,
+          "texto": " rosado"
+        },
+        {
+          "inicio": 73.98,
+          "fin": 74.32,
+          "texto": " arriba."
+        }
+      ]
+    },
+    {
+      "inicio": 74.72,
+      "fin": 79.84,
+      "texto": "En cuanto a los sólidos, cada uno tiene su propio principio de arquímenes y su densidad efectiva entre miedos.",
+      "palabras": [
+        {
+          "inicio": 74.72,
+          "fin": 74.84,
+          "texto": " En"
+        },
+        {
+          "inicio": 74.84,
+          "fin": 75.02,
+          "texto": " cuanto"
+        },
+        {
+          "inicio": 75.02,
+          "fin": 75.2,
+          "texto": " a"
+        },
+        {
+          "inicio": 75.2,
+          "fin": 75.3,
+          "texto": " los"
+        },
+        {
+          "inicio": 75.3,
+          "fin": 75.68,
+          "texto": " sólidos,"
+        },
+        {
+          "inicio": 75.84,
+          "fin": 75.96,
+          "texto": " cada"
+        },
+        {
+          "inicio": 75.96,
+          "fin": 76.22,
+          "texto": " uno"
+        },
+        {
+          "inicio": 76.22,
+          "fin": 76.46,
+          "texto": " tiene"
+        },
+        {
+          "inicio": 76.46,
+          "fin": 76.66,
+          "texto": " su"
+        },
+        {
+          "inicio": 76.66,
+          "fin": 76.9,
+          "texto": " propio"
+        },
+        {
+          "inicio": 76.9,
+          "fin": 77.36,
+          "texto": " principio"
+        },
+        {
+          "inicio": 77.36,
+          "fin": 77.62,
+          "texto": " de"
+        },
+        {
+          "inicio": 77.62,
+          "fin": 78.08,
+          "texto": " arquímenes"
+        },
+        {
+          "inicio": 78.08,
+          "fin": 78.2,
+          "texto": " y"
+        },
+        {
+          "inicio": 78.2,
+          "fin": 78.3,
+          "texto": " su"
+        },
+        {
+          "inicio": 78.3,
+          "fin": 78.64,
+          "texto": " densidad"
+        },
+        {
+          "inicio": 78.64,
+          "fin": 79.14,
+          "texto": " efectiva"
+        },
+        {
+          "inicio": 79.14,
+          "fin": 79.42,
+          "texto": " entre"
+        },
+        {
+          "inicio": 79.42,
+          "fin": 79.84,
+          "texto": " miedos."
+        }
+      ]
+    },
+    {
+      "inicio": 79.84,
+      "fin": 84.16,
+      "texto": "El tornillo metálico, hacer mucho más denso que todos los líquidos, baja hasta el fondo.",
+      "palabras": [
+        {
+          "inicio": 79.84,
+          "fin": 80.36,
+          "texto": " El"
+        },
+        {
+          "inicio": 80.36,
+          "fin": 80.68,
+          "texto": " tornillo"
+        },
+        {
+          "inicio": 80.68,
+          "fin": 81.28,
+          "texto": " metálico,"
+        },
+        {
+          "inicio": 81.46,
+          "fin": 81.7,
+          "texto": " hacer"
+        },
+        {
+          "inicio": 81.7,
+          "fin": 81.96,
+          "texto": " mucho"
+        },
+        {
+          "inicio": 81.96,
+          "fin": 82.16,
+          "texto": " más"
+        },
+        {
+          "inicio": 82.16,
+          "fin": 82.48,
+          "texto": " denso"
+        },
+        {
+          "inicio": 82.48,
+          "fin": 82.64,
+          "texto": " que"
+        },
+        {
+          "inicio": 82.64,
+          "fin": 82.82,
+          "texto": " todos"
+        },
+        {
+          "inicio": 82.82,
+          "fin": 82.94,
+          "texto": " los"
+        },
+        {
+          "inicio": 82.94,
+          "fin": 83.16,
+          "texto": " líquidos,"
+        },
+        {
+          "inicio": 83.36,
+          "fin": 83.52,
+          "texto": " baja"
+        },
+        {
+          "inicio": 83.52,
+          "fin": 83.8,
+          "texto": " hasta"
+        },
+        {
+          "inicio": 83.8,
+          "fin": 83.9,
+          "texto": " el"
+        },
+        {
+          "inicio": 83.9,
+          "fin": 84.16,
+          "texto": " fondo."
+        }
+      ]
+    },
+    {
+      "inicio": 84.58,
+      "fin": 88.64,
+      "texto": "La almendra que queda en la posición inmediata suspende entre tres capas,",
+      "palabras": [
+        {
+          "inicio": 84.58,
+          "fin": 84.64,
+          "texto": " La"
+        },
+        {
+          "inicio": 84.64,
+          "fin": 85.1,
+          "texto": " almendra"
+        },
+        {
+          "inicio": 85.1,
+          "fin": 85.64,
+          "texto": " que"
+        },
+        {
+          "inicio": 85.64,
+          "fin": 85.94,
+          "texto": " queda"
+        },
+        {
+          "inicio": 85.94,
+          "fin": 86.12,
+          "texto": " en"
+        },
+        {
+          "inicio": 86.12,
+          "fin": 86.24,
+          "texto": " la"
+        },
+        {
+          "inicio": 86.24,
+          "fin": 86.56,
+          "texto": " posición"
+        },
+        {
+          "inicio": 86.56,
+          "fin": 87.08,
+          "texto": " inmediata"
+        },
+        {
+          "inicio": 87.08,
+          "fin": 87.52,
+          "texto": " suspende"
+        },
+        {
+          "inicio": 87.52,
+          "fin": 87.78,
+          "texto": " entre"
+        },
+        {
+          "inicio": 87.78,
+          "fin": 88.04,
+          "texto": " tres"
+        },
+        {
+          "inicio": 88.04,
+          "fin": 88.64,
+          "texto": " capas,"
+        }
+      ]
+    },
+    {
+      "inicio": 88.84,
+      "fin": 92.4,
+      "texto": "donde se equilibran sus peso, empuje y bloquecea.",
+      "palabras": [
+        {
+          "inicio": 88.84,
+          "fin": 89.0,
+          "texto": " donde"
+        },
+        {
+          "inicio": 89.0,
+          "fin": 89.36,
+          "texto": " se"
+        },
+        {
+          "inicio": 89.36,
+          "fin": 90.12,
+          "texto": " equilibran"
+        },
+        {
+          "inicio": 90.12,
+          "fin": 90.34,
+          "texto": " sus"
+        },
+        {
+          "inicio": 90.34,
+          "fin": 90.68,
+          "texto": " peso,"
+        },
+        {
+          "inicio": 91.28,
+          "fin": 91.7,
+          "texto": " empuje"
+        },
+        {
+          "inicio": 91.7,
+          "fin": 91.9,
+          "texto": " y"
+        },
+        {
+          "inicio": 91.9,
+          "fin": 92.4,
+          "texto": " bloquecea."
+        }
+      ]
+    },
+    {
+      "inicio": 93.06,
+      "fin": 97.64,
+      "texto": "La bola plástica se establece a una interfaz intermedia, según la densidad efectiva.",
+      "palabras": [
+        {
+          "inicio": 93.06,
+          "fin": 93.26,
+          "texto": " La"
+        },
+        {
+          "inicio": 93.26,
+          "fin": 93.42,
+          "texto": " bola"
+        },
+        {
+          "inicio": 93.42,
+          "fin": 93.88,
+          "texto": " plástica"
+        },
+        {
+          "inicio": 93.88,
+          "fin": 94.12,
+          "texto": " se"
+        },
+        {
+          "inicio": 94.12,
+          "fin": 94.66,
+          "texto": " establece"
+        },
+        {
+          "inicio": 94.66,
+          "fin": 94.8,
+          "texto": " a"
+        },
+        {
+          "inicio": 94.8,
+          "fin": 94.92,
+          "texto": " una"
+        },
+        {
+          "inicio": 94.92,
+          "fin": 95.38,
+          "texto": " interfaz"
+        },
+        {
+          "inicio": 95.38,
+          "fin": 96.36,
+          "texto": " intermedia,"
+        },
+        {
+          "inicio": 96.48,
+          "fin": 96.6,
+          "texto": " según"
+        },
+        {
+          "inicio": 96.6,
+          "fin": 96.76,
+          "texto": " la"
+        },
+        {
+          "inicio": 96.76,
+          "fin": 97.1,
+          "texto": " densidad"
+        },
+        {
+          "inicio": 97.1,
+          "fin": 97.64,
+          "texto": " efectiva."
+        }
+      ]
+    },
+    {
+      "inicio": 98.08,
+      "fin": 100.48,
+      "texto": "La tapa plástica, acerar el aire en su interior,",
+      "palabras": [
+        {
+          "inicio": 98.08,
+          "fin": 98.16,
+          "texto": " La"
+        },
+        {
+          "inicio": 98.16,
+          "fin": 98.4,
+          "texto": " tapa"
+        },
+        {
+          "inicio": 98.4,
+          "fin": 98.96,
+          "texto": " plástica,"
+        },
+        {
+          "inicio": 99.14,
+          "fin": 99.46,
+          "texto": " acerar"
+        },
+        {
+          "inicio": 99.46,
+          "fin": 99.64,
+          "texto": " el"
+        },
+        {
+          "inicio": 99.64,
+          "fin": 99.74,
+          "texto": " aire"
+        },
+        {
+          "inicio": 99.74,
+          "fin": 99.92,
+          "texto": " en"
+        },
+        {
+          "inicio": 99.92,
+          "fin": 100.02,
+          "texto": " su"
+        },
+        {
+          "inicio": 100.02,
+          "fin": 100.48,
+          "texto": " interior,"
+        }
+      ]
+    },
+    {
+      "inicio": 100.76,
+      "fin": 104.5,
+      "texto": "se reduce la densidad aparente y flota en la superficie como un casco.",
+      "palabras": [
+        {
+          "inicio": 100.76,
+          "fin": 100.86,
+          "texto": " se"
+        },
+        {
+          "inicio": 100.86,
+          "fin": 101.06,
+          "texto": " reduce"
+        },
+        {
+          "inicio": 101.06,
+          "fin": 101.28,
+          "texto": " la"
+        },
+        {
+          "inicio": 101.28,
+          "fin": 101.68,
+          "texto": " densidad"
+        },
+        {
+          "inicio": 101.68,
+          "fin": 102.4,
+          "texto": " aparente"
+        },
+        {
+          "inicio": 102.4,
+          "fin": 102.6,
+          "texto": " y"
+        },
+        {
+          "inicio": 102.6,
+          "fin": 102.98,
+          "texto": " flota"
+        },
+        {
+          "inicio": 102.98,
+          "fin": 103.2,
+          "texto": " en"
+        },
+        {
+          "inicio": 103.2,
+          "fin": 103.32,
+          "texto": " la"
+        },
+        {
+          "inicio": 103.32,
+          "fin": 103.76,
+          "texto": " superficie"
+        },
+        {
+          "inicio": 103.76,
+          "fin": 104.0,
+          "texto": " como"
+        },
+        {
+          "inicio": 104.0,
+          "fin": 104.16,
+          "texto": " un"
+        },
+        {
+          "inicio": 104.16,
+          "fin": 104.5,
+          "texto": " casco."
+        }
+      ]
+    },
+    {
+      "inicio": 104.5,
+      "fin": 108.64,
+      "texto": "Como conclusión, comprobamos que es posible mantener varias capas líquidas",
+      "palabras": [
+        {
+          "inicio": 104.5,
+          "fin": 105.26,
+          "texto": " Como"
+        },
+        {
+          "inicio": 105.26,
+          "fin": 105.9,
+          "texto": " conclusión,"
+        },
+        {
+          "inicio": 106.02,
+          "fin": 106.58,
+          "texto": " comprobamos"
+        },
+        {
+          "inicio": 106.58,
+          "fin": 106.8,
+          "texto": " que"
+        },
+        {
+          "inicio": 106.8,
+          "fin": 107.08,
+          "texto": " es"
+        },
+        {
+          "inicio": 107.08,
+          "fin": 107.36,
+          "texto": " posible"
+        },
+        {
+          "inicio": 107.36,
+          "fin": 107.62,
+          "texto": " mantener"
+        },
+        {
+          "inicio": 107.62,
+          "fin": 108.04,
+          "texto": " varias"
+        },
+        {
+          "inicio": 108.04,
+          "fin": 108.26,
+          "texto": " capas"
+        },
+        {
+          "inicio": 108.26,
+          "fin": 108.64,
+          "texto": " líquidas"
+        }
+      ]
+    },
+    {
+      "inicio": 108.64,
+      "fin": 113.18,
+      "texto": "diferenciadas en equilibrio estático, respetando el olor de las densidades,",
+      "palabras": [
+        {
+          "inicio": 108.64,
+          "fin": 109.44,
+          "texto": " diferenciadas"
+        },
+        {
+          "inicio": 109.44,
+          "fin": 109.86,
+          "texto": " en"
+        },
+        {
+          "inicio": 109.86,
+          "fin": 110.72,
+          "texto": " equilibrio"
+        },
+        {
+          "inicio": 110.72,
+          "fin": 111.28,
+          "texto": " estático,"
+        },
+        {
+          "inicio": 111.64,
+          "fin": 112.24,
+          "texto": " respetando"
+        },
+        {
+          "inicio": 112.24,
+          "fin": 112.42,
+          "texto": " el"
+        },
+        {
+          "inicio": 112.42,
+          "fin": 112.54,
+          "texto": " olor"
+        },
+        {
+          "inicio": 112.54,
+          "fin": 112.62,
+          "texto": " de"
+        },
+        {
+          "inicio": 112.62,
+          "fin": 112.74,
+          "texto": " las"
+        },
+        {
+          "inicio": 112.74,
+          "fin": 113.18,
+          "texto": " densidades,"
+        }
+      ]
+    },
+    {
+      "inicio": 113.52,
+      "fin": 116.78,
+      "texto": "vertiendo suavemente y usando cada capa por la intermedia,",
+      "palabras": [
+        {
+          "inicio": 113.52,
+          "fin": 113.98,
+          "texto": " vertiendo"
+        },
+        {
+          "inicio": 113.98,
+          "fin": 114.66,
+          "texto": " suavemente"
+        },
+        {
+          "inicio": 114.66,
+          "fin": 114.76,
+          "texto": " y"
+        },
+        {
+          "inicio": 114.76,
+          "fin": 115.16,
+          "texto": " usando"
+        },
+        {
+          "inicio": 115.16,
+          "fin": 115.48,
+          "texto": " cada"
+        },
+        {
+          "inicio": 115.48,
+          "fin": 115.86,
+          "texto": " capa"
+        },
+        {
+          "inicio": 115.86,
+          "fin": 116.06,
+          "texto": " por"
+        },
+        {
+          "inicio": 116.06,
+          "fin": 116.14,
+          "texto": " la"
+        },
+        {
+          "inicio": 116.14,
+          "fin": 116.78,
+          "texto": " intermedia,"
+        }
+      ]
+    },
+    {
+      "inicio": 117.36,
+      "fin": 122.12,
+      "texto": "teniendo en cuenta el efecto del tiempo, la misibilidad y el tiempo en base.",
+      "palabras": [
+        {
+          "inicio": 117.36,
+          "fin": 117.7,
+          "texto": " teniendo"
+        },
+        {
+          "inicio": 117.7,
+          "fin": 117.84,
+          "texto": " en"
+        },
+        {
+          "inicio": 117.84,
+          "fin": 118.04,
+          "texto": " cuenta"
+        },
+        {
+          "inicio": 118.04,
+          "fin": 118.24,
+          "texto": " el"
+        },
+        {
+          "inicio": 118.24,
+          "fin": 118.48,
+          "texto": " efecto"
+        },
+        {
+          "inicio": 118.48,
+          "fin": 118.74,
+          "texto": " del"
+        },
+        {
+          "inicio": 118.74,
+          "fin": 119.08,
+          "texto": " tiempo,"
+        },
+        {
+          "inicio": 119.32,
+          "fin": 119.46,
+          "texto": " la"
+        },
+        {
+          "inicio": 119.46,
+          "fin": 120.56,
+          "texto": " misibilidad"
+        },
+        {
+          "inicio": 120.56,
+          "fin": 121.26,
+          "texto": " y"
+        },
+        {
+          "inicio": 121.26,
+          "fin": 121.38,
+          "texto": " el"
+        },
+        {
+          "inicio": 121.38,
+          "fin": 121.7,
+          "texto": " tiempo"
+        },
+        {
+          "inicio": 121.7,
+          "fin": 121.88,
+          "texto": " en"
+        },
+        {
+          "inicio": 121.88,
+          "fin": 122.12,
+          "texto": " base."
+        }
+      ]
+    },
+    {
+      "inicio": 122.7,
+      "fin": 126.62,
+      "texto": "Para mejorar las futuras pruebas, medir más as y volumen de sato,",
+      "palabras": [
+        {
+          "inicio": 122.7,
+          "fin": 122.84,
+          "texto": " Para"
+        },
+        {
+          "inicio": 122.84,
+          "fin": 123.04,
+          "texto": " mejorar"
+        },
+        {
+          "inicio": 123.04,
+          "fin": 123.32,
+          "texto": " las"
+        },
+        {
+          "inicio": 123.32,
+          "fin": 123.48,
+          "texto": " futuras"
+        },
+        {
+          "inicio": 123.48,
+          "fin": 123.9,
+          "texto": " pruebas,"
+        },
+        {
+          "inicio": 124.3,
+          "fin": 124.72,
+          "texto": " medir"
+        },
+        {
+          "inicio": 124.72,
+          "fin": 125.18,
+          "texto": " más"
+        },
+        {
+          "inicio": 125.18,
+          "fin": 125.46,
+          "texto": " as"
+        },
+        {
+          "inicio": 125.46,
+          "fin": 125.88,
+          "texto": " y"
+        },
+        {
+          "inicio": 125.88,
+          "fin": 126.14,
+          "texto": " volumen"
+        },
+        {
+          "inicio": 126.14,
+          "fin": 126.34,
+          "texto": " de"
+        },
+        {
+          "inicio": 126.34,
+          "fin": 126.62,
+          "texto": " sato,"
+        }
+      ]
+    },
+    {
+      "inicio": 127.06,
+      "fin": 130.0,
+      "texto": "usar raipientes gradados, meter algo como emprendición,",
+      "palabras": [
+        {
+          "inicio": 127.06,
+          "fin": 127.26,
+          "texto": " usar"
+        },
+        {
+          "inicio": 127.26,
+          "fin": 127.7,
+          "texto": " raipientes"
+        },
+        {
+          "inicio": 127.7,
+          "fin": 128.32,
+          "texto": " gradados,"
+        },
+        {
+          "inicio": 128.66,
+          "fin": 128.78,
+          "texto": " meter"
+        },
+        {
+          "inicio": 128.78,
+          "fin": 129.08,
+          "texto": " algo"
+        },
+        {
+          "inicio": 129.08,
+          "fin": 129.44,
+          "texto": " como"
+        },
+        {
+          "inicio": 129.44,
+          "fin": 130.0,
+          "texto": " emprendición,"
+        }
+      ]
+    },
+    {
+      "inicio": 130.0,
+      "fin": 134.88,
+      "texto": "permitiría curar densidades reales y medir el grosor de cada capa con estatitud.",
+      "palabras": [
+        {
+          "inicio": 130.0,
+          "fin": 130.64,
+          "texto": " permitiría"
+        },
+        {
+          "inicio": 130.64,
+          "fin": 130.94,
+          "texto": " curar"
+        },
+        {
+          "inicio": 130.94,
+          "fin": 131.4,
+          "texto": " densidades"
+        },
+        {
+          "inicio": 131.4,
+          "fin": 131.98,
+          "texto": " reales"
+        },
+        {
+          "inicio": 131.98,
+          "fin": 132.1,
+          "texto": " y"
+        },
+        {
+          "inicio": 132.1,
+          "fin": 132.46,
+          "texto": " medir"
+        },
+        {
+          "inicio": 132.46,
+          "fin": 132.58,
+          "texto": " el"
+        },
+        {
+          "inicio": 132.58,
+          "fin": 132.94,
+          "texto": " grosor"
+        },
+        {
+          "inicio": 132.94,
+          "fin": 133.24,
+          "texto": " de"
+        },
+        {
+          "inicio": 133.24,
+          "fin": 133.5,
+          "texto": " cada"
+        },
+        {
+          "inicio": 133.5,
+          "fin": 134.16,
+          "texto": " capa"
+        },
+        {
+          "inicio": 134.16,
+          "fin": 134.42,
+          "texto": " con"
+        },
+        {
+          "inicio": 134.42,
+          "fin": 134.88,
+          "texto": " estatitud."
+        }
+      ]
+    }
+  ]
+}

@@ -1,0 +1,96 @@
+{
+  "audio": "audios/narracion.wav",
+  "clase": "Video",
+  "salida": "video.mp4",
+  "bloques": [
+    {
+      "tipo": "titulo",
+      "inicio": 0.0,
+      "titulo": "Explicaciones",
+      "titulo2": "y conclusiones",
+      "pie": "Parte 4 · Torre de densidades"
+    },
+    {
+      "tipo": "capas",
+      "inicio": 4.68,
+      "cabecera": "El esquema de la torre",
+      "unidad": "densidad (g/cm³)",
+      "etiquetas_en": 12.3,
+      "paso": 1.1,
+      "capas": [
+        {
+          "nombre": "Miel",
+          "etiqueta": "Miel",
+          "densidad": "1.42",
+          "color": "#8A4B12",
+          "alto": 1.5
+        },
+        {
+          "nombre": "Jabon",
+          "etiqueta": "Jabón líquido",
+          "densidad": "1.06",
+          "color": "#1FA53C",
+          "alto": 1.12
+        },
+        {
+          "nombre": "Agua",
+          "etiqueta": "Agua roja",
+          "densidad": "1.00",
+          "color": "#E01B24",
+          "alto": 0.95
+        },
+        {
+          "nombre": "Aceite",
+          "etiqueta": "Aceite",
+          "densidad": "0.92",
+          "color": "#F2CF00",
+          "alto": 0.95
+        },
+        {
+          "nombre": "Alcohol",
+          "etiqueta": "Alcohol",
+          "densidad": "0.86",
+          "color": "#BFE6F7",
+          "alto": 0.82
+        }
+      ]
+    },
+    {
+      "tipo": "dos_paneles",
+      "inicio": 18.98,
+      "cabecera": "¿Por qué no se mezclan?",
+      "izquierda": {
+        "titulo": "Agua + alcohol",
+        "color": "#7FD4FF",
+        "lineas": [
+          "polares",
+          "miscibles entre sí"
+        ],
+        "icono": "check",
+        "en": 19.6
+      },
+      "derecha": {
+        "titulo": "Aceite",
+        "color": "#F2CF00",
+        "lineas": [
+          "apolar",
+          "barrera temporal"
+        ],
+        "icono": "cruz",
+        "en": 23.2
+      },
+      "sello": {
+        "texto": "TEMPORAL",
+        "color": "#FF4C6A",
+        "en": 30.48
+      }
+    },
+    {
+      "tipo": "cierre",
+      "inicio": 39.5,
+      "texto": "Gracias",
+      "subtexto": "Grupo Lambda · Ingeniería Aplicada",
+      "espera": 0.5
+    }
+  ]
+}

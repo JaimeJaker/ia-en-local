@@ -1,0 +1,49 @@
+{
+  // OpenCode usando el llama-server local (qwen4-lab).
+  // El lanzador OpenCode inicia el proxy; Qwen se carga con la primera petición.
+  "$schema": "https://opencode.ai/config.json",
+  "model": "local/qwen4",
+
+  "providers": {
+    "local": {
+      "name": "llama.cpp local",
+      "package": "@opencode/ai/providers/openai-compatible",
+      "settings": {
+        "baseURL": "http://127.0.0.1:8082/v1",
+        "headerTimeout": 900000,
+        "chunkTimeout": 600000
+      },
+      "models": {
+        "qwen4": {
+          "name": "Qwen4-35B-A3B IQ2_XS (128k)",
+          "capabilities": {
+            "tools": true,
+            "input": ["text", "image"],
+            "output": ["text"]
+          },
+          "limit": {
+            "context": 131072,
+            "output": 16384
+          },
+          "compatibility": {
+            "maxTokensField": "max_tokens",
+            "streamUsage": true
+          }
+        }
+      }
+    }
+  },
+
+  // Los comandos piden confirmacion por defecto.
+  // La ultima regla que coincide gana; las allow de abajo son solo de lectura.
+  "permissions": [
+    { "action": "shell", "resource": "*", "effect": "ask" },
+    { "action": "shell", "resource": "dir *", "effect": "allow" },
+    { "action": "shell", "resource": "where *", "effect": "allow" },
+    { "action": "shell", "resource": "type *", "effect": "allow" },
+    { "action": "shell", "resource": "git status *", "effect": "allow" },
+    { "action": "shell", "resource": "git diff *", "effect": "allow" },
+    { "action": "shell", "resource": "git log *", "effect": "allow" },
+    { "action": "shell", "resource": "python --version", "effect": "allow" }
+  ]
+}

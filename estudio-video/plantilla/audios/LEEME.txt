@@ -1,0 +1,2 @@
+# Coloca aquí guion.wav (narración original) antes de ejecutar transcribir.py.
+# transcribir.py crea audios/narracion.wav y audios/alineacion.json.

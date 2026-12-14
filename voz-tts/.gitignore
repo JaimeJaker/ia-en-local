@@ -1,0 +1,22 @@
+# Python
+__pycache__/
+*.py[cod]
+.pytest_cache/
+.ruff_cache/
+.mypy_cache/
+.venv/
+venv/
+
+# Datos locales del usuario (no versionar)
+salidas/
+voces/
+preferencias.json
+*.log
+
+# Copias de seguridad y capturas locales
+respaldo/
+capturas/
+
+# Artefactos de compilación
+GeneradorDeVoz.exe
+config.local.json

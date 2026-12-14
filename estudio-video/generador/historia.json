@@ -1,0 +1,96 @@
+{
+  "titulo": "Parte 4 - ejemplo del generador",
+  "audio": "audios/narracion.wav",
+  "clase": "Video",
+  "salida": "Parte 4.mp4",
+  "bloques": [
+    {
+      "tipo": "titulo",
+      "inicio": 0.0,
+      "titulo": "Explicaciones",
+      "titulo2": "y conclusiones",
+      "pie": "Parte 4  ·  Torre de densidades"
+    },
+    {
+      "tipo": "capas",
+      "inicio": 4.6,
+      "cabecera": "El esquema de la torre",
+      "unidad": "densidad  (g/cm³)",
+      "capas": [
+        {"nombre": "Miel", "etiqueta": "Miel", "densidad": "1.42", "color": "#8A4B12", "alto": 1.50},
+        {"nombre": "Jabon", "etiqueta": "Jabón líquido", "densidad": "1.06", "color": "#1FA53C", "alto": 1.12},
+        {"nombre": "Agua", "etiqueta": "Agua roja", "densidad": "1.00", "color": "#E01B24", "alto": 0.95},
+        {"nombre": "Aceite", "etiqueta": "Aceite", "densidad": "0.92", "color": "#F2CF00", "alto": 0.95},
+        {"nombre": "Alcohol", "etiqueta": "Alcohol", "densidad": "0.86", "color": "#BFE6F7", "alto": 0.82}
+      ],
+      "foto": "Experimento.jpeg",
+      "foto_altura": 3.7,
+      "pie_foto": "Registro del experimento",
+      "etiquetas_en": 12.3,
+      "paso": 1.1
+    },
+    {
+      "tipo": "dos_paneles",
+      "inicio": 18.9,
+      "cabecera": "¿Por qué no se mezclan?",
+      "izquierda": {
+        "titulo": "Agua + alcohol",
+        "color": "#7FD4FF",
+        "lineas": ["polares", "miscibles entre sí"],
+        "icono": "check",
+        "en": 19.6
+      },
+      "derecha": {
+        "titulo": "Aceite",
+        "color": "#F2CF00",
+        "lineas": ["apolar", "barrera entre capas"],
+        "icono": "cruz",
+        "en": 23.2
+      },
+      "sello": {"texto": "TEMPORAL", "color": "#FF4C6A", "en": 30.4}
+    },
+    {
+      "tipo": "tarjetas",
+      "inicio": 74.7,
+      "cabecera": "Los sólidos y el principio de Arquímedes",
+      "filas": [
+        {"texto": "Tornillo", "detalle": "fondo (en la miel)", "valor": "7.80 g/cm³", "color": "#FFD93D", "en": 79.9},
+        {"texto": "Almendra", "detalle": "jabón / agua", "valor": "1.05 - 1.10", "color": "#FFD93D", "en": 84.6},
+        {"texto": "Bola", "detalle": "aceite / alcohol", "valor": "0.90 - 0.95", "color": "#FFD93D", "en": 93.1},
+        {"texto": "Tapa", "detalle": "superficie", "valor": "0.3 - 0.5 aparente", "color": "#FFD93D", "en": 98.1}
+      ],
+      "nota": "densidad aparente más baja: FLOTA",
+      "nota_en": 101.5
+    },
+    {
+      "tipo": "checks",
+      "inicio": 104.5,
+      "cabecera": "Conclusiones",
+      "items": [
+        {"texto": "varias capas líquidas en equilibrio", "en": 105.1},
+        {"texto": "respetando el orden de densidades", "en": 108.5},
+        {"texto": "vertido lento por la pared", "en": 113.4},
+        {"texto": "capa apolar intermedia (aceite)", "en": 115.2},
+        {"texto": "tiempo, miscibilidad y envase", "en": 117.3}
+      ],
+      "mejoras": {
+        "en": 122.4,
+        "cabecera": "Para mejorar la próxima prueba",
+        "items": [
+          {"texto": "Balanza: medir masas exactas", "en": 123.1},
+          {"texto": "Probeta graduada: espesor de cada capa", "en": 127.0},
+          {"texto": "Pipeta: verter el alcohol con precisión", "en": 128.6}
+        ],
+        "nota": "así se calculan densidades y grosores reales",
+        "nota_en": 129.9
+      }
+    },
+    {
+      "tipo": "cierre",
+      "inicio": 135.0,
+      "texto": "Gracias",
+      "subtexto": "Grupo Lambda  ·  Ingeniería Aplicada",
+      "espera": 2.4
+    }
+  ]
+}

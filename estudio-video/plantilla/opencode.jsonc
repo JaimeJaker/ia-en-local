@@ -1,0 +1,18 @@
+{
+  "$schema": "https://opencode.ai/config.json",
+
+  // Permisos del proyecto de video:
+  // - shell pide confirmacion por defecto (incluido manim render)
+  // - lectura y verificaciones locales se permiten sin preguntar
+  "permissions": [
+    { "action": "shell", "resource": "*", "effect": "ask" },
+    { "action": "shell", "resource": "Get-ChildItem *", "effect": "allow" },
+    { "action": "shell", "resource": "Get-Content *", "effect": "allow" },
+    { "action": "shell", "resource": "Test-Path *", "effect": "allow" },
+    { "action": "shell", "resource": "python --version", "effect": "allow" },
+    { "action": "shell", "resource": "*python.exe -m py_compile*", "effect": "allow" },
+    { "action": "shell", "resource": "*python.exe *verificar_mp4.py*", "effect": "allow" },
+    { "action": "shell", "resource": "*python.exe *comprobar_alineacion.py*", "effect": "allow" },
+    { "action": "shell", "resource": "*fotogramas.ps1*", "effect": "allow" }
+  ]
+}

@@ -1,0 +1,171 @@
+# Voz TTS local — Chatterbox LatAm
+
+Interfaz en español para síntesis y clonación de voz con Chatterbox Multilingual ajustado a español latinoamericano. Procesa localmente y escucha solo en `127.0.0.1`; no crea enlaces públicos.
+
+## Iniciar y detener
+
+En PowerShell:
+
+```powershell
+cd "F:\IA en local\voz-tts"
+.\iniciar_voz.ps1
+```
+
+Se abrirá `http://127.0.0.1:7860`. Para detener el servidor:
+
+```powershell
+.\iniciar_voz.ps1 -Stop
+```
+
+La aplicación no carga el modelo hasta la primera generación. Tras la descarga inicial funciona sin conexión; el lanzador activa el modo offline. Para iniciar sin abrir el navegador (por ejemplo, al probar), usa `.\iniciar_voz.ps1 -NoBrowser`; en ese modo el servidor queda activo hasta que ejecutes `.\iniciar_voz.ps1 -Stop`. Las muestras deben durar entre 10 y 30 segundos y quedan en `voces\`; los WAV generados quedan en `salidas\`. Puedes cancelar una solicitud mientras espera en la cola antes de iniciar; si la síntesis ya comenzó, se detendrá al terminar la frase TTS. También puedes renombrar voces desde «Mis voces» o liberar el modelo/VRAM sin cerrar la interfaz. Al borrar una voz, el WAV se mueve a `voces\.papelera\` para poder recuperarlo desde el Explorador de Windows.
+
+### Cierre del servidor
+
+Al iniciar desde `GeneradorDeVoz.bat`, el servidor corre en primer plano dentro de la ventana CMD. Deja esa ventana abierta mientras usas la aplicación y ciérrala manualmente para detener el servidor. Cerrar la pestaña del navegador no detiene la consola ni el servidor.
+
+El `.bat` cierra primero una instancia anterior iniciada por el lanzador y comprueba que el puerto 7860 esté libre. Si otra aplicación ocupa ese puerto, muestra un error en CMD en vez de iniciar un servidor duplicado.
+
+Si prefieres que el servidor se ejecute en segundo plano y se cierre al cerrar el navegador, inicia con `.\iniciar_voz.ps1`; su cierre automático permanece disponible solo al cerrar la pestaña o la ventana (cambiar de pestaña o minimizar no lo detiene).
+
+`GeneradorDeVoz.bat` abre automáticamente el navegador y activa el modo offline solo para el proceso local; no modifica variables globales de Windows.
+
+## Ubicaciones
+
+- Entorno: `C:\llm\envs\voz-tts\`
+- Modelos: `C:\llm\models\chatterbox\`
+- Cachés HF, Torch y pip: `C:\llm\cache\`
+- Código, voces y audios: `F:\IA en local\voz-tts\`
+
+El lanzador establece las variables de caché solo para sus procesos; no cambia variables globales de Windows. La interfaz intenta usar GPU si hay al menos 4,5 GiB libres. Si no alcanza la memoria, avisa y usa CPU.
+
+## Dependencias
+
+El entorno comprobado usa Python 3.11.9 y las versiones fijadas en `requirements.txt` (torch/torchaudio 2.6.0+cu124, Gradio 6.8.0, Chatterbox 0.1.7, NumPy 1.26.4 y librosa 0.11.0). Para recrear el entorno:
+
+```powershell
+& "C:\llm\envs\voz-tts\Scripts\python.exe" -m pip install -r requirements.txt
+```
+
+El archivo incluye instrucciones para sustituir las ruedas CUDA por las de CPU. El proyecto es un repositorio git; usa `git status` y `git diff` para revisar cambios antes de tocar los lanzadores.
+
+## Probar con GPU
+
+Cierra Qwen y cualquier otra tarea que use la GPU; comprueba el espacio disponible con `nvidia-smi` y luego inicia la interfaz. Genera un texto corto: el estado de la interfaz indicará si se usó GPU o CPU. Si hay menos de 4,5 GiB libres, la aplicación selecciona CPU; si la GPU se queda sin memoria durante la generación, reintenta en CPU.
+
+La prueba mínima de Fase 3, que fuerza CPU, se ejecuta con:
+
+```powershell
+& "C:\llm\envs\voz-tts\Scripts\python.exe" -B "F:\IA en local\voz-tts\prueba_minima.py"
+```
+
+## Ejecutable y acceso directo
+
+En el escritorio hay un acceso directo **«Generador de Voz»** que apunta a `GeneradorDeVoz.bat`. Al hacer doble clic, se abre una ventana CMD que permanece abierta mientras el servidor corre y también abre el navegador en `http://127.0.0.1:7860`. Cierra la ventana CMD manualmente para detener el servidor.
+
+El `.bat` detiene primero cualquier instancia anterior registrada por `iniciar_voz.ps1`. Si el puerto 7860 sigue ocupado por un proceso que no puede identificar como Voz local, no lo detiene y muestra el error en la consola. El lanzador PowerShell guarda el PID en `C:\llm\cache\voz-tts-server.pid`; sus logs quedan en `C:\llm\cache\voz-tts-<fecha>.stdout.log` / `.stderr.log`.
+
+Para iniciar manualmente desde PowerShell:
+
+```powershell
+cd "F:\IA en local\voz-tts"
+.\iniciar_voz.ps1
+```
+
+Para detener manualmente:
+
+```powershell
+.\iniciar_voz.ps1 -Stop
+```
+
+Para diagnosticar problemas de arranque:
+
+```powershell
+.\diagnosticar.ps1
+```
+
+## Control de dispositivo (CPU/GPU)
+
+En la sección **Generación**, hay un selector de dispositivo con tres opciones:
+
+- **Auto (recomendado)**: Usa GPU si hay al menos 4.5 GiB libres al cargar el modelo (o reutiliza el modelo ya cargado con al menos 1.2 GiB); de lo contrario, usa CPU.
+- **GPU (si hay VRAM)**: Fuerza el uso de GPU cuando CUDA está disponible. Si la GPU se queda sin memoria al cargar o generar, reintenta en CPU.
+- **CPU**: Fuerza el uso de CPU. Útil para pruebas o cuando la GPU está compartida con otros procesos.
+
+Este control es especialmente útil cuando:
+- La GPU está siendo usada por Qwen u otros modelos
+- Quieres verificar que la generación funciona en CPU
+- Necesitas soltar VRAM explícitamente
+
+## Narración segmentada y perfiles
+
+La pestaña **Texto a voz** conserva la voz integrada, las muestras guardadas y la clonación mediante `audio_prompt_path`. Incluye perfiles editables para Neutral, Feliz, Triste, Enfadado, Sorprendido, Asustado, Emocionado, Susurrante, Dramático, Humorístico, Narrador de documentales y Narrador de cuentos. En **Perfiles editables**, abre un perfil para ajustar su velocidad, exaggeration, CFG Weight y temperatura con controles deslizantes; **Guardar perfiles** los guarda en `preferencias.json` y **Restaurar recomendados** vuelve a los valores de fábrica y aplica los del perfil seleccionado a los controles de generación. Generar audio no escribe los perfiles: solo lo hacen esos dos botones.
+
+La variante comprobada localmente es `chatterbox-tts 0.1.7`, Python 3.11.9, PyTorch/Torchaudio 2.6.0+cu124, Gradio 6.8.0, NumPy 1.26.4, librosa 0.11.0, s3tokenizer 0.3.0, Transformers 5.2.0, Diffusers 0.29.0, resemble-perth 1.0.1, conformer 0.3.2, safetensors 0.5.3, pykakasi 2.3.0, pyloudnorm 0.2.0 y omegaconf 2.4.0. El metadato declara también `spacy-pkuseg`, que no está instalado en este entorno; la síntesis LatAm y la clonación CPU comprobadas no lo necesitaron. La clase real `ChatterboxMultilingualTTS.generate()` acepta `language_id`, `audio_prompt_path`, `exaggeration`, `cfg_weight`, `temperature`, `repetition_penalty`, `min_p` y `top_p`. El ajuste LatAm local usa `t3_es_mx_latam.safetensors` y S3Gen V3.
+
+**Límite importante:** esta variante no expone categorías emocionales (triste/feliz), instrucciones de estilo, control nativo de velocidad ni etiquetas como `[laugh]`. `exaggeration` modifica la condición de intensidad expresiva, no el tipo de emoción. Por eso los perfiles son valores iniciales configurables de parámetros reales, pero el resultado emocional depende de la voz, el texto y el modelo. «Susurrante» no fuerza un susurro nativo. `speed` se aplica después con estiramiento temporal de librosa, preservando tono en lo posible; cambios extremos pueden sonar menos naturales. `seed` se aplica externamente con el generador aleatorio de PyTorch porque `generate()` no tiene argumento `seed`.
+
+La división por frases y párrafos conserva exactamente los caracteres y el orden del texto. No se inyectan direcciones ni etiquetas al guion. Cada segmento se sintetiza con sus parámetros y se une con rampas breves y pausas configurables. La voz clonada se prepara una vez por trabajo y se reutiliza para sus segmentos. La opción de comparación genera en serie cuatro WAV (Neutral, Feliz, Triste y Dramático), no en paralelo; todos los segmentos usan la voz seleccionada.
+
+## Preferencias, historial y pruebas
+
+Antes de generar, escribe el nombre deseado en **Nombre del audio WAV**; se limpian caracteres no válidos y se añade fecha/identificador para no sobrescribir resultados. La página muestra la ruta completa de la carpeta local donde se guardan los WAV. El audio aparece en un solo reproductor con descarga integrada. Seleccionar una entrada del historial carga ese archivo en el mismo reproductor; **Actualizar historial** vuelve a leer `salidas/`. Las rutas de `voces/` y `salidas/` no cambian.
+
+El panel **Generación** aparece primero en la columna lateral. Al sintetizar, una barra visible en la página muestra el nombre de la etapa y el porcentaje de 0 a 100; se actualiza al avanzar por las frases y al guardar el WAV, sin reportar cada paso interno del muestreo.
+
+Pruebas offline de segmentación, validación JSON, persistencia, controles reales enviados al motor, unión/cancelación con TTS simulado:
+
+```powershell
+cd "F:\IA en local\voz-tts"
+& "C:\llm\envs\voz-tts\Scripts\python.exe" -B -m unittest -v test_narration.py test_render_pipeline.py
+```
+
+Comprobación de inicio de interfaz sin cargar el modelo (solo vista previa en el puerto 7861):
+
+```powershell
+$env:VOZ_SOLO_UI = '1'
+& "C:\llm\envs\voz-tts\Scripts\python.exe" -B .\app.py
+```
+
+Para restaurar el archivo principal anterior a estos cambios (copia guardada el 13-12-2026), desde PowerShell:
+
+```powershell
+Copy-Item .\respaldo\app.py.pre-narracion-20261213_105930.bak .\app.py -Force
+```
+
+La copia anterior del README es `respaldo/README.md.pre-narracion-20261213_110518.bak`. Los archivos nuevos son `narration.py`, `test_narration.py` y `test_render_pipeline.py`; `preferencias.json` se crea en el primer guardado de preferencias. Para una reversión total, restaura también el README y elimina solo esos tres archivos nuevos y `preferencias.json` si se creó; no borres `voces/` ni `salidas/`.
+
+### Revertir el cierre automático
+
+Las copias justo anteriores a esta funcionalidad están en `respaldo/*pre-cierre-navegador-20261213_112026.bak`. Para revertir solo este cambio:
+
+```powershell
+# Primero detén el servidor si está activo
+.\iniciar_voz.ps1 -Stop
+
+# Restaura los archivos anteriores
+Copy-Item .\respaldo\app.py.pre-cierre-navegador-20261213_112026.bak .\app.py -Force
+Copy-Item .\respaldo\iniciar_voz.ps1.pre-cierre-navegador-20261213_112026.bak .\iniciar_voz.ps1 -Force
+Copy-Item .\respaldo\GeneradorDeVoz.bat.pre-cierre-navegador-20261213_112026.bak .\GeneradorDeVoz.bat -Force
+```
+
+## Fase 3: configuración e instalación reproducible
+
+La configuración central está en `config.json`. Puede reemplazarse temporalmente con variables `VOZ_PROJECT_DIR`, `VOZ_MODEL_DIR`, `VOZ_CACHE_DIR`, `VOZ_VENV_DIR`, `VOZ_SERVER_PORT`, `VOZ_PREVIEW_PORT`, `VOZ_GPU_LOAD_MIN_GIB`, `VOZ_GPU_KEEP_MIN_GIB`, `VOZ_OUTPUT_RETENTION_COUNT` y `VOZ_LUFS_TARGET`.
+
+Para crear el entorno y fijar dependencias desde cero:
+
+```powershell
+.\instalar.ps1
+```
+
+Si el entorno ya existe y solo necesitas comprobarlo:
+
+```powershell
+.\instalar.ps1 -NoDependencies
+```
+
+Para crear un ZIP de distribución local sin modelos, voces personales, preferencias ni audios generados:
+
+```powershell
+.\crear_paquete.ps1
+```

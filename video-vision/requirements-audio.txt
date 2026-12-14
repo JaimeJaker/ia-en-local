@@ -1,0 +1,5 @@
+# Tested with CPython 3.13 on Windows. PyAV 19 is incompatible with
+# faster-whisper 1.2.1's metadata_errors argument in av.open().
+faster-whisper==1.2.1
+av==17.1.0
+Pillow==13.0.0

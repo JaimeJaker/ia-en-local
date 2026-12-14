@@ -1,0 +1,10 @@
+{
+  "llama_server_exe": "C:\\llm\\llama.cpp\\b13146\\llama-server.exe",
+  "qwen_model_dir": "C:\\llm\\models\\qwen4\\UD-IQ2_XS",
+  "qwen_mmproj": "C:\\llm\\models\\qwen4\\mmproj\\mmproj-Qwen4-35B-A3B-Q8_0.gguf",
+  "ffmpeg_exe": "",
+  "ffprobe_exe": "",
+  "venv_video_vision": "C:\\Users\\JaimeJaker\\AppData\\Local\\opencode-video-vision\\venv",
+  "venv_voz_tts": "C:\\llm\\envs\\voz-tts",
+  "venv_manim": "C:\\videos\\.pytools\\venv"
+}

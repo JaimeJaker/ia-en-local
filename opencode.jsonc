@@ -1,0 +1,52 @@
+{
+  // OpenCode usando el llama-server local (qwen4-lab).
+  // El proveedor "local" esta definido en el config GLOBAL
+  // (%USERPROFILE%\.config\opencode\opencode.jsonc) para que el modelo
+  // aparezca en cualquier proyecto. Aqui solo se fija como modelo por defecto.
+  // Abre OpenCode desde el menu Inicio para usar Qwen bajo demanda.
+  "$schema": "https://opencode.ai/config.json",
+  "model": "local/qwen4",
+
+  // MCP local frame-first: las imagenes retornadas llegan a Qwen mediante la entrada image ya existente.
+  "mcp": {
+    "timeout": { "execution": 3600000 },
+    "servers": {
+      "video-vision": {
+        "type": "local",
+        "cwd": "F:\\IA en local",
+        "command": [
+          "C:\\Users\\JaimeJaker\\AppData\\Local\\opencode-video-vision\\venv\\Scripts\\python.exe",
+          "F:\\IA en local\\video-vision\\video_mcp_server.py"
+        ],
+        "environment": {
+          "VIDEO_VISION_CONFIG": "C:\\Users\\JaimeJaker\\.config\\opencode-video-vision\\config.json",
+          "VIDEO_FFMPEG": "C:\\Users\\JaimeJaker\\AppData\\Local\\Microsoft\\WinGet\\Packages\\Gyan.FFmpeg.Shared_Microsoft.Winget.Source_8wekyb3d8bbwe\\ffmpeg-9.1-full_build-shared\\bin\\ffmpeg.exe",
+          "VIDEO_FFPROBE": "C:\\Users\\JaimeJaker\\AppData\\Local\\Microsoft\\WinGet\\Packages\\Gyan.FFmpeg.Shared_Microsoft.Winget.Source_8wekyb3d8bbwe\\ffmpeg-9.1-full_build-shared\\bin\\ffprobe.exe"
+        },
+        "protocol": "legacy",
+        "codemode": false
+      }
+    }
+  },
+
+  // Los comandos piden confirmacion por defecto.
+  // La ultima regla que coincide gana; las allow de abajo son solo de lectura.
+  "permissions": [
+    { "action": "shell", "resource": "*", "effect": "ask" },
+    { "action": "shell", "resource": "dir *", "effect": "allow" },
+    { "action": "shell", "resource": "where *", "effect": "allow" },
+    { "action": "shell", "resource": "type *", "effect": "allow" },
+    { "action": "shell", "resource": "git status *", "effect": "allow" },
+    { "action": "shell", "resource": "git diff *", "effect": "allow" },
+    { "action": "shell", "resource": "git log *", "effect": "allow" },
+    { "action": "shell", "resource": "python --version", "effect": "allow" },
+    { "action": "shell", "resource": "*python.exe -m py_compile*", "effect": "allow" },
+    { "action": "shell", "resource": "*python.exe *verificar_mp4.py*", "effect": "allow" },
+    { "action": "shell", "resource": "*python.exe *comprobar_alineacion.py*", "effect": "allow" },
+    { "action": "shell", "resource": "*fotogramas.ps1*", "effect": "allow" },
+    // video_configure solo autoriza carpetas de proyectos explícitas.
+    // Las raíces activas están en C:\Users\JaimeJaker\.config\opencode-video-vision\config.json
+    // y deben incluir F:\IA en local y las carpetas de salida usadas por estudio-manga/video.
+    { "action": "video-vision_video_configure", "resource": "*", "effect": "ask" }
+  ]
+}

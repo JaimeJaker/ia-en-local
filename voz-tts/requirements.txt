@@ -1,0 +1,35 @@
+# Entorno comprobado localmente: Python 3.11.9, Windows x64, CUDA 12.4.
+# Instalación desde PowerShell:
+#   & "C:\llm\envs\voz-tts\Scripts\python.exe" -m pip install -r requirements.txt
+#
+# Torch/Torchaudio con CUDA no están en PyPI: el índice extra los resuelve.
+# En un equipo sin GPU, sustituye las dos líneas de torch/torchaudio por
+#   torch==2.6.0
+#   torchaudio==2.6.0
+# y usa https://download.pytorch.org/whl/cpu como índice.
+
+--extra-index-url https://download.pytorch.org/whl/cu124
+
+torch==2.6.0+cu124
+torchaudio==2.6.0+cu124
+
+chatterbox-tts==0.1.7
+gradio==6.8.0
+numpy==1.26.4
+librosa==0.11.0
+soundfile==0.14.0
+safetensors==0.5.3
+s3tokenizer==0.3.0
+transformers==5.2.0
+diffusers==0.29.0
+resemble-perth==1.0.1
+conformer==0.3.2
+pykakasi==2.3.0
+pyloudnorm==0.2.0
+omegaconf==2.4.0
+pillow==12.3.0
+setuptools==80.10.2
+
+# Opcional: el metadato de chatterbox-tts lo declara, pero la síntesis LatAm
+# y la clonación en CPU no lo necesitan. Descomenta solo si tu instalación lo pide.
+# spacy-pkuseg==1.0.2

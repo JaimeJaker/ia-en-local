@@ -1,0 +1,8 @@
+Escribe aquí el guion de la narración que vas a grabar.
+
+Consejo: graba en un solo archivo guion.wav y luego ejecuta:
+
+    python transcribir.py
+
+El script recorta el silencio inicial, agrega una cola breve y genera
+audios/alineacion.json con los tiempos de cada frase.

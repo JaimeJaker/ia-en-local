@@ -1,0 +1,36 @@
+# Python
+__pycache__/
+*.py[cod]
+.pytest_cache/
+.venv/
+venv/
+
+# Logs, resultados y temporales
+qwen4-lab/logs/
+qwen4-lab/results/
+*.log
+*.tmp
+
+# Audio, vídeo y binarios locales
+*.wav
+*.mp3
+*.mp4
+*.mov
+*.mkv
+*.avi
+*.exe
+*.gguf
+voz-tts/salidas/
+voz-tts/voces/
+voz-tts/respaldo/
+voz-tts/capturas/
+voz-tts/preferencias.json
+voz-tts/GeneradorDeVoz.exe
+
+# Respaldo manual
+*.bak
+
+# Configuración local privada
+paths.local.json
+compartido/paths.local.json
+voz-tts/config.local.json

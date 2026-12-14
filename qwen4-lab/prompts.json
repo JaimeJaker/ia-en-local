@@ -1,0 +1,86 @@
+{
+  "defaults": {
+    "temperature": 1.0,
+    "top_p": 0.95,
+    "top_k": 20,
+    "min_p": 0.0,
+    "presence_penalty": 0.0,
+    "repeat_penalty": 1.0
+  },
+  "cases": [
+    {
+      "id": "chat_es",
+      "description": "Charla corta en espanol",
+      "reasoning": "off",
+      "max_tokens": 200,
+      "messages": [
+        {
+          "role": "user",
+          "content": "Explica en 4 frases, en espanol y sin tecnicismos, que es un modelo de lenguaje MoE y por que puede ser rapido en una GPU pequena."
+        }
+      ]
+    },
+    {
+      "id": "codigo",
+      "description": "Generacion de codigo Python",
+      "reasoning": "off",
+      "max_tokens": 400,
+      "messages": [
+        {
+          "role": "user",
+          "content": "Escribe una funcion Python llamada merge_intervals que reciba una lista de tuplas (inicio, fin) y devuelva las tuplas fusionadas cuando se solapan, ordenadas por inicio. Incluye 3 casos de prueba con assert y un ejemplo de uso."
+        }
+      ]
+    },
+    {
+      "id": "tool_call",
+      "description": "Salida JSON estructurada",
+      "reasoning": "off",
+      "max_tokens": 200,
+      "messages": [
+        {
+          "role": "system",
+          "content": "Responde unicamente con un objeto JSON valido, sin markdown ni texto extra. El esquema es {\"ciudad\": string, \"temperatura_c\": number, \"unidad\": \"C\", \"lluvia\": boolean}."
+        },
+        {
+          "role": "user",
+          "content": "Consulta el tiempo de Sevilla: 28 grados y no llueve."
+        }
+      ]
+    },
+    {
+      "id": "razonamiento",
+      "description": "Razonamiento con effort low",
+      "reasoning": "low",
+      "max_tokens": 600,
+      "messages": [
+        {
+          "role": "user",
+          "content": "Un tren sale de A a 90 km/h. Dos horas despues sale otro de A a 120 km/h por la misma via. Cuanto tarda el segundo en alcanzar al primero y a que distancia de A ocurre? Responde con el calculo y el resultado final."
+        }
+      ]
+    },
+    {
+      "id": "contexto_8k",
+      "description": "Needle in a haystack (~6k tokens; 30k caracteres)",
+      "type": "needle",
+      "reasoning": "off",
+      "max_tokens": 120,
+      "target_chars": 30000,
+      "needle": "DATO CLAVE: el codigo de verificacion del expediente es TORNADO-47-XY.",
+      "question": "Cual es el codigo de verificacion que aparece marcado como DATO CLAVE en el documento? Responde solo con el codigo."
+    },
+    {
+      "id": "resumen",
+      "description": "Resumen de texto y extraccion",
+      "reasoning": "off",
+      "max_tokens": 250,
+      "messages": [
+        {
+          "role": "user",
+          "content": "Resume el siguiente texto en 3 puntos y dime cuantos dias de plazo hay:\n\nEl contrato de soporte entra en vigor el 1 de marzo y tiene una duracion inicial de doce meses, prorrogable por periodos de seis meses hasta un maximo de tres anos. El proveedor debe responder a incidencias criticas en menos de cuatro horas y a incidencias menores en dos dias laborables. Las penalizaciones por incumplimiento se aplican a partir del tercer dia de retraso. Cualquier modificacion del alcance requiere un anexo firmado por ambas partes con quince dias de antelacion. El pago se realiza por transferencia a treinta dias desde la fecha de factura, y el cliente puede cancelar sin coste durante los primeros catorce dias."
+        }
+      ]
+    }
+  ]
+}

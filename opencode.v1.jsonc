@@ -1,0 +1,37 @@
+{
+  // Config para el CLI V1 (opencode-ai@1.18.35).
+  // La app de escritorio y `opencode2` usan opencode.jsonc (V2).
+  //
+  // Uso:
+  //   $env:OPENCODE_CONFIG="F:\IA en local\opencode.v1.jsonc"
+  //   cd "F:\IA en local"; opencode
+  "$schema": "https://opencode.ai/config.json",
+  "model": "local/qwen4",
+  "provider": {
+    "local": {
+      "npm": "@ai-sdk/openai-compatible",
+      "name": "llama.cpp local",
+      "options": {
+        "baseURL": "http://127.0.0.1:8080/v1"
+      },
+      "models": {
+        "qwen4": {
+          "name": "Qwen4-35B-A3B IQ2_XS (128k)",
+          "tool_call": true,
+          "reasoning": true,
+          "attachment": true,
+          "temperature": true,
+          "limit": {
+            "context": 131072,
+            "output": 16384
+          }
+        }
+      }
+    }
+  },
+  "permission": {
+    "bash": "ask",
+    "edit": "allow",
+    "webfetch": "allow"
+  }
+}
