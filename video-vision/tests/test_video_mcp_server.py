@@ -1,6 +1,7 @@
 import importlib.util
 import json
 import os
+import re
 import subprocess
 import sys
 import tempfile
@@ -180,6 +181,8 @@ Segunda linea
         self.assertEqual(result["silences"], [{"start": 10.0, "end": 12.0}])
         self.assertEqual(result["device"], "cpu")
         self.assertFalse(result["sound_classification"]["available"])
+        self.assertFalse(result["diarization"]["available"])
+        self.assertFalse(result["audio_events"]["available"])
 
 
 class SamplingTests(unittest.TestCase):
@@ -662,6 +665,145 @@ class SubtitleVariantTests(unittest.TestCase):
         self.assertIn("Hola subtitulo", text)
 
 
+class OcrAndExportTests(unittest.TestCase):
+    def test_srt_and_vtt_format_with_timestamps(self):
+        segments = [
+            {"start": 1.5, "end": 2.25, "text": " Hola\n mundo "},
+            {"start": 5, "end": 6, "text": "Segunda"},
+        ]
+        srt = video.format_srt(segments)
+        self.assertTrue(srt.startswith("1\n"))
+        self.assertIn("00:00:01,500 --> 00:00:02,250", srt)
+        self.assertIn("Hola mundo", srt)
+        vtt = video.format_vtt(segments)
+        self.assertTrue(vtt.startswith("WEBVTT\n\n"))
+        self.assertIn("00:00:01.500 --> 00:00:02.250", vtt)
+        self.assertIn("Segunda", vtt)
+        self.assertEqual(video.format_srt([]), "")
+        self.assertEqual(video.format_vtt([]), "WEBVTT\n\n")
+
+    def test_export_subtitles_writes_into_cache_only(self):
+        with tempfile.TemporaryDirectory() as temp:
+            cache = Path(temp) / "cache"
+            source = Path(temp) / "clip final.mp4"
+            source.write_bytes(b"x")
+            with patch.object(video, "CACHE_DIR", cache):
+                written = video.export_subtitles(
+                    [{"start": 0, "end": 1, "text": "Hola"}], source, "ab" * 32, "both"
+                )
+            self.assertEqual([item["format"] for item in written], ["srt", "vtt"])
+            for item in written:
+                path = Path(item["path"])
+                self.assertTrue(path.is_file())
+                self.assertEqual(cache / "exports", path.parent)
+                self.assertNotEqual(path.parent, source.parent)
+            self.assertIn("WEBVTT", Path(written[1]["path"]).read_text(encoding="utf-8"))
+
+    def test_video_transcribe_exports_requested_subtitles(self):
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            cache = root / "cache"
+            clip = root / "clip.mp4"
+            clip.write_bytes(b"fake")
+            cfg = dict(video.DEFAULT_CONFIG)
+            audio = {
+                "language": "es",
+                "segments": [{"start": 0.0, "end": 0.5, "text": "hola"}],
+                "silences": [],
+                "transcription_backend": "faster-whisper local",
+                "model": "base",
+            }
+            with (
+                patch.object(video, "CACHE_DIR", cache),
+                patch.object(video, "resolve_video", return_value=clip),
+                patch.object(video, "get_metadata", return_value={"has_audio": True, "duration_seconds": 1}),
+                patch.object(video, "transcribe_audio", return_value=audio),
+            ):
+                result = video.video_transcribe({"path": str(clip), "export": "srt"}, cfg)
+            text = result["content"][0]["text"]
+            self.assertIn("Subtítulos exportados (srt)", text)
+            self.assertIn("speaker=null", text)
+            exports = list((cache / "exports").glob("*.srt"))
+            self.assertEqual(len(exports), 1)
+            self.assertIn("hola", exports[0].read_text(encoding="utf-8"))
+
+    def test_video_transcribe_rejects_unknown_export_format(self):
+        cfg = dict(video.DEFAULT_CONFIG)
+        with tempfile.TemporaryDirectory() as temp:
+            clip = Path(temp) / "clip.mp4"
+            clip.write_bytes(b"fake")
+            with patch.object(video, "resolve_video", return_value=clip):
+                with self.assertRaisesRegex(ValueError, "export"):
+                    video.video_transcribe({"path": str(clip), "export": "docx"}, cfg)
+
+    def test_video_ocr_on_image_uses_local_tesseract(self):
+        with tempfile.TemporaryDirectory() as temp:
+            image = Path(temp) / "cartel.png"
+            image.write_bytes(b"fake")
+            cfg = dict(video.DEFAULT_CONFIG)
+            cfg["authorized_roots"] = [temp]
+            with (
+                patch.object(video, "find_tesseract", return_value="tesseract"),
+                patch.object(video, "ocr_image", return_value="ERROR 500") as ocr,
+            ):
+                result = video.video_ocr({"path": str(image)}, cfg)
+        self.assertIn("ERROR 500", result["content"][0]["text"])
+        self.assertIn("Tesseract", result["content"][0]["text"])
+        ocr.assert_called_once()
+        self.assertEqual(ocr.call_args.kwargs["language"], "spa")
+
+    def test_video_ocr_reports_missing_tesseract(self):
+        cfg = dict(video.DEFAULT_CONFIG)
+        with patch.object(video, "find_tesseract", return_value=None):
+            with self.assertRaisesRegex(RuntimeError, "Tesseract"):
+                video.video_ocr({"path": "clip.mp4"}, cfg)
+
+    def test_ocr_language_configuration_is_validated(self):
+        cfg = dict(video.DEFAULT_CONFIG)
+        with patch.object(video, "save_config"):
+            video.video_configure({"ocr_language": "spa+eng", "auto_continue_analysis": False}, cfg)
+            self.assertEqual(cfg["ocr_language"], "spa+eng")
+            self.assertFalse(cfg["auto_continue_analysis"])
+            with self.assertRaisesRegex(ValueError, "ocr_language"):
+                video.video_configure({"ocr_language": "spa;calc"}, cfg)
+            with self.assertRaisesRegex(ValueError, "auto_continue_analysis"):
+                video.video_configure({"auto_continue_analysis": "sí"}, cfg)
+
+
+class ContinuationTests(unittest.TestCase):
+    def test_group_token_roundtrip_and_second_group(self):
+        frames = [(f"00:00:0{i}.000", b"x") for i in range(5)]
+        group, note = video._group_current(frames, "video_analyze", "hash", "key", 2, 8000, 640)
+        self.assertEqual(len(group), 2)
+        self.assertIn("Grupo de fotogramas 1 de 3", note)
+        token = re.search(r'continuation="([^"]+)"', note).group(1)
+        payload = video._decode_continuation(token, "video_analyze")
+        self.assertEqual(payload["group"], 1)
+        group2, note2 = video._continuation_slice("video_analyze", frames, "hash", payload)
+        self.assertEqual([t for t, _ in group2], ["00:00:02.000", "00:00:03.000"])
+        self.assertIn("Grupo de fotogramas 2 de 3", note2)
+        token3 = re.search(r'continuation="([^"]+)"', note2).group(1)
+        payload3 = video._decode_continuation(token3, "video_analyze")
+        group3, note3 = video._continuation_slice("video_analyze", frames, "hash", payload3)
+        self.assertEqual(len(group3), 1)
+        self.assertIn("Último grupo", note3)
+
+    def test_continuation_token_is_bound_to_tool(self):
+        token = video._encode_continuation("video_analyze", "hash", "key", 1, 2, 8000, 640)
+        with self.assertRaisesRegex(ValueError, "video_detail"):
+            video._decode_continuation(token, "video_detail")
+        with self.assertRaisesRegex(ValueError, "válido"):
+            video._decode_continuation("no-es-un-token", "video_analyze")
+
+    def test_auto_continue_analysis_default_groups_of_eight(self):
+        cfg = dict(video.DEFAULT_CONFIG)
+        self.assertEqual(video._parse_group_size({}, cfg), 8)
+        self.assertIsNone(video._parse_group_size({}, {**cfg, "auto_continue_analysis": False}))
+        self.assertEqual(video._parse_group_size({"group_size": 3}, cfg), 3)
+        with self.assertRaises(ValueError):
+            video._parse_group_size({"group_size": 0}, cfg)
+
+
 class McpProtocolTests(unittest.TestCase):
     def test_initialize_and_tool_catalog(self):
         request = [
@@ -675,7 +817,7 @@ class McpProtocolTests(unittest.TestCase):
         self.assertEqual(len(responses), 2)
         self.assertEqual(responses[0]["result"]["serverInfo"]["name"], video.SERVER_NAME)
         tools = {item["name"] for item in responses[1]["result"]["tools"]}
-        self.assertEqual(tools, {"video_info", "video_transcribe", "video_analyze", "video_detail", "video_frame", "video_configure", "video_setup"})
+        self.assertEqual(tools, {"video_info", "video_transcribe", "video_analyze", "video_detail", "video_frame", "video_ocr", "video_configure", "video_setup"})
         analyze = next(item for item in responses[1]["result"]["tools"] if item["name"] == "video_analyze")
         self.assertIn("token_budget", analyze["inputSchema"]["properties"])
 

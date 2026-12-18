@@ -2,7 +2,7 @@
 
 ## Resultado funcional
 
-- **56 pruebas unitarias e integración sintética:** todas pasan en la validación actual (`python -m unittest discover -s video-vision\tests -v`), incluidas extracción por lote y caché de intervalos, Whisper simulado, sincronización por intervalo, exclusión explícita de fotogramas durante silencios, protección del modelo Whisper frente a la limpieza de caché, caché truncada, subtítulos laterales e incrustados, selección de pista de audio, URL de backend configurable sin asumir puerto, aviso CUDA solo con Qwen cargado, cancelación del proceso FFmpeg, límite de salida en streaming y robustez del protocolo MCP.
+- **67 pruebas unitarias e integración sintética:** todas pasan en la validación actual (`python -m unittest discover -s video-vision\tests -v`), incluidas extracción por lote y caché de intervalos, Whisper simulado, sincronización por intervalo, exclusión explícita de fotogramas durante silencios, protección del modelo Whisper frente a la limpieza de caché, caché truncada, subtítulos laterales e incrustados, selección de pista de audio, URL de backend configurable sin asumir puerto, aviso CUDA solo con Qwen cargado, cancelación del proceso FFmpeg, límite de salida en streaming, robustez del protocolo MCP, exportación SRT/VTT a caché, OCR local simulado con Tesseract y continuación por grupos de fotogramas con token.
 - FFmpeg/FFprobe instalados desde `Gyan.FFmpeg.Shared` 9.1; ambas rutas y versiones se verificaron con `video_setup`. El paquete está licenciado GPL-3.0; solo se instala localmente, no se redistribuye con esta herramienta.
 - **MCP real en OpenCode V2.5.1:** `opencode-cli.exe mcp list` mostró `video-vision connected`.
 - Se ejecutó `/watch-video` desde `opencode run --model local/qwen4`. OpenCode llamó a `video-vision_video_info` y `video-vision_video_analyze`. `video_analyze` devolvió al mensaje un bloque MCP `image/jpeg` base64 con timestamp; Qwen leyó correctamente el texto sintético **“VIDEO VISION TEST”** a **00:00:02.500**. No se envió el archivo a ningún proveedor externo.
@@ -16,7 +16,7 @@
 | 30 s, varias escenas | tres segmentos de alto contraste con cortes a 10 s/20 s | FFmpeg devuelve cortes ordenados y dentro del intervalo |
 | 3 min | plano estático a 2 FPS | análisis completo, límite de imágenes y presupuesto sin cargar el clip en RAM |
 | Movimiento rápido | `testsrc2`, 30 FPS, 4 s | `video_detail` con mayor FPS produce más de una muestra y respeta el tope |
-| Texto de pantalla | captura sintética negra con “ERROR 500” dibujado | extracción del fotograma/JPEG; OCR dedicado no se reclama |
+| Texto de pantalla | captura sintética negra con "ERROR 500" dibujado | extracción del fotograma/JPEG; `video_ocr` usa Tesseract local si está instalado (pruebas unitarias con OCR simulado) |
 | Sin audio | plano azul sin pista de audio | metadatos `has_audio=false`, extracción visual normal |
 | OpenCode → Qwen | 10 s, 640×360, pantalla “VIDEO VISION TEST” | MCP llamado desde OpenCode y lectura correcta de la imagen por Qwen |
 

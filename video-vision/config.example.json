@@ -20,5 +20,7 @@
   "whisper_cpu_threads": 4,
   "audio_chunk_seconds": 300,
   "silence_threshold_db": -35,
-  "silence_min_seconds": 0.6
+  "silence_min_seconds": 0.6,
+  "ocr_language": "spa",
+  "auto_continue_analysis": true
 }

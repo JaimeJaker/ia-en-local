@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import base64
+import contextlib
 import contextvars
 import hashlib
 import importlib.util
@@ -27,9 +28,10 @@ PROJECT_ROOT = Path(__file__).resolve().parents[1]
 if str(PROJECT_ROOT) not in sys.path:
     sys.path.insert(0, str(PROJECT_ROOT))
 from compartido.coordinator import ResourceLease
+from compartido.ocr import find_tesseract, ocr_image
 
 SERVER_NAME = "opencode-video-vision-local"
-SERVER_VERSION = "0.3.0"
+SERVER_VERSION = "0.4.0"
 VIDEO_EXTENSIONS = {
     ".mp4", ".mov", ".m4v", ".mkv", ".webm", ".avi", ".mpeg", ".mpg", ".wmv", ".flv",
     ".ts", ".mts", ".m2ts", ".3gp", ".3g2", ".ogv", ".vob", ".mxf", ".asf", ".f4v",
@@ -37,6 +39,7 @@ VIDEO_EXTENSIONS = {
 AUDIO_EXTENSIONS = {
     ".wav", ".mp3", ".m4a", ".aac", ".flac", ".ogg", ".opus", ".wma", ".aif", ".aiff",
 }
+IMAGE_EXTENSIONS = {".png", ".jpg", ".jpeg", ".bmp", ".tif", ".tiff", ".webp"}
 # Códecs de subtítulo de texto que FFmpeg puede convertir a SRT sin OCR.
 TEXT_SUBTITLE_CODECS = {
     "subrip", "srt", "ass", "ssa", "mov_text", "webvtt", "text", "microdvd",
@@ -66,7 +69,10 @@ DEFAULT_CONFIG = {
     "audio_chunk_seconds": 300,
     "silence_threshold_db": -35,
     "silence_min_seconds": 0.6,
+    "ocr_language": "spa",
+    "auto_continue_analysis": True,
 }
+EXPORT_FORMATS = {"srt", "vtt", "both"}
 HOME = Path.home()
 CONFIG_PATH = Path(os.environ.get("VIDEO_VISION_CONFIG", HOME / ".config" / "opencode-video-vision" / "config.json"))
 CACHE_DIR = Path(os.environ.get("VIDEO_VISION_CACHE", HOME / ".cache" / "opencode-video-vision"))
@@ -123,6 +129,16 @@ def _start_progress_heartbeat(value: int, total: int, message: str) -> tuple[thr
     worker = threading.Thread(target=report, daemon=True)
     worker.start()
     return stopped, worker
+
+
+@contextlib.contextmanager
+def _progress_heartbeat(value: int, total: int, message: str):
+    """Mantiene vivo el avance mientras una operación externa no reporta por sí sola."""
+    heartbeat = _start_progress_heartbeat(value, total, message)
+    try:
+        yield heartbeat
+    finally:
+        _stop_progress_heartbeat(heartbeat)
 
 
 def _stop_progress_heartbeat(heartbeat: tuple[threading.Event, threading.Thread] | None) -> None:
@@ -184,21 +200,7 @@ def executable(name: str, cfg: dict[str, Any]) -> str | None:
     return None
 
 
-def resolve_video(path_value: str, cfg: dict[str, Any], allow_audio: bool = False) -> Path:
-    if not isinstance(path_value, str) or not path_value.strip():
-        raise ValueError("Indica la ruta local del vídeo.")
-    raw = Path(path_value.strip().strip('"')).expanduser()
-    if not raw.is_absolute():
-        raw = Path.cwd() / raw
-    try:
-        path = raw.resolve(strict=True)
-    except (OSError, RuntimeError) as exc:
-        raise ValueError(f"No se puede acceder a la ruta indicada: {raw}") from exc
-    allowed_extensions = VIDEO_EXTENSIONS | AUDIO_EXTENSIONS if allow_audio else VIDEO_EXTENSIONS
-    if not path.is_file() or path.suffix.lower() not in allowed_extensions:
-        if allow_audio:
-            raise ValueError("La ruta debe apuntar a un archivo local de vídeo (MP4, MOV, MKV, WebM…) o audio (WAV, MP3, M4A, AAC, FLAC, OGG, OPUS, WMA, AIFF).")
-        raise ValueError("La ruta debe apuntar a un archivo de vídeo local soportado (MP4, MOV, M4V, MKV, WebM, AVI, MPEG, WMV, FLV, TS, M2TS, 3GP, OGV, VOB, MXF, ASF o F4V).")
+def _authorized_roots(cfg: dict[str, Any]) -> list[Path]:
     roots = list(cfg.get("authorized_roots", []))
     # The current workspace and the user's Videos folder are safe, useful defaults.
     roots.extend([str(Path.cwd()), str(HOME / "Videos")])
@@ -210,13 +212,57 @@ def resolve_video(path_value: str, cfg: dict[str, Any], allow_audio: bool = Fals
                 normalized.append(rp)
         except (OSError, RuntimeError):
             continue
+    return normalized
+
+
+def _check_authorized(path: Path, cfg: dict[str, Any]) -> None:
+    normalized = _authorized_roots(cfg)
     if not any(path == root or root in path.parents for root in normalized):
         allowed = ", ".join(str(r) for r in normalized) or "(ninguna)"
-        raise ValueError(f"Ruta fuera de los directorios autorizados. Añade la carpeta mediante video_configure. Autorizados: {allowed}")
+        raise ValueError(
+            "Ruta fuera de los directorios autorizados. "
+            f"Añade la carpeta mediante video_configure. Autorizados: {allowed}"
+        )
     stat = path.stat()
     if stat.st_size > int(cfg["max_file_bytes"]):
-        raise ValueError(f"El archivo supera el límite configurado de {int(cfg['max_file_bytes']) // (1024 * 1024)} MiB.")
+        raise ValueError(
+            "El archivo supera el límite configurado de "
+            f"{int(cfg['max_file_bytes']) // (1024 * 1024)} MiB."
+        )
+
+
+def _resolve_path(path_value: str, cfg: dict[str, Any], extensions: set[str], message: str) -> Path:
+    if not isinstance(path_value, str) or not path_value.strip():
+        raise ValueError("Indica la ruta local del archivo.")
+    raw = Path(path_value.strip().strip('"')).expanduser()
+    if not raw.is_absolute():
+        raw = Path.cwd() / raw
+    try:
+        path = raw.resolve(strict=True)
+    except (OSError, RuntimeError) as exc:
+        raise ValueError(f"No se puede acceder a la ruta indicada: {raw}") from exc
+    if not path.is_file() or path.suffix.lower() not in extensions:
+        raise ValueError(message)
+    _check_authorized(path, cfg)
     return path
+
+
+def resolve_video(path_value: str, cfg: dict[str, Any], allow_audio: bool = False) -> Path:
+    allowed_extensions = VIDEO_EXTENSIONS | AUDIO_EXTENSIONS if allow_audio else VIDEO_EXTENSIONS
+    if allow_audio:
+        message = "La ruta debe apuntar a un archivo local de vídeo (MP4, MOV, MKV, WebM…) o audio (WAV, MP3, M4A, AAC, FLAC, OGG, OPUS, WMA, AIFF)."
+    else:
+        message = "La ruta debe apuntar a un archivo de vídeo local soportado (MP4, MOV, M4V, MKV, WebM, AVI, MPEG, WMV, FLV, TS, M2TS, 3GP, OGV, VOB, MXF, ASF o F4V)."
+    return _resolve_path(path_value, cfg, allowed_extensions, message)
+
+
+def resolve_image(path_value: str, cfg: dict[str, Any]) -> Path:
+    return _resolve_path(
+        path_value,
+        cfg,
+        IMAGE_EXTENSIONS,
+        "La ruta debe apuntar a una imagen local (PNG, JPG, JPEG, BMP, TIF, TIFF o WEBP).",
+    )
 
 
 def run_command(args: list[str], timeout: int = 120, output_limit: int = 8 * 1024 * 1024,
@@ -503,6 +549,8 @@ def _transcribe_audio_impl(path: Path, cfg: dict[str, Any], duration: float, vid
         result = {"video_hash": video_hash, "audio_key": audio_key, "language": language,
                   "segments": segments, "silences": _silence_intervals(path, cfg, duration),
                   "sound_classification": {"available": False, "message": "No se ha configurado un clasificador acústico local; no se infieren música ni efectos a partir de la transcripción."},
+                  "diarization": {"available": False, "speakers": [], "message": "No hay diarización de hablantes configurada; el campo speaker de cada segmento es null y no se atribuyen voces."},
+                  "audio_events": {"available": False, "events": [], "message": "No hay clasificador local de eventos sonoros no verbales (música, golpes, ambiente); solo se detectan silencios con FFmpeg."},
                   "transcription_backend": "faster-whisper local", "model": model_path.name,
                   "device": device, "compute_type": compute_type}
     finally:
@@ -543,7 +591,8 @@ def _synchronized_context(audio: dict[str, Any], frames: list[tuple[str, bytes]]
         lines.append("- No se detectó transcripción hablada.")
     lines.append("Silencios (FFmpeg silencedetect; no implican ausencia de música/sonidos): " +
                  (", ".join(f"{format_time(x['start'])}–{format_time(x['end'])}" for x in audio.get("silences", [])) or "ninguno detectado"))
-    lines.append("No se asignan imágenes fuera de sus marcas de tiempo ni se identifica diarización de hablantes o clases de sonido no verbales.")
+    lines.append("Diarización de hablantes: no disponible (todos los segmentos tienen speaker=null). Eventos de audio no verbales: no disponibles; solo se detectan silencios con FFmpeg.")
+    lines.append("No se asignan imágenes fuera de sus marcas de tiempo ni se infieren voces o sonidos que el analizador no haya medido.")
     return "\n".join(lines)
 
 
@@ -847,42 +896,130 @@ def _summary(meta: dict[str, Any], frame_times: list[str], scenes: list[float], 
             "Describe únicamente lo que se observe en las imágenes; no infieras audio, acciones fuera de los fotogramas ni detalles no visibles.")
 
 
+def _subtitle_timestamp(seconds: float, separator: str) -> str:
+    ms = max(0, int(round(float(seconds) * 1000)))
+    hours, rem = divmod(ms, 3_600_000)
+    minutes, rem = divmod(rem, 60_000)
+    secs, millis = divmod(rem, 1000)
+    return f"{hours:02d}:{minutes:02d}:{secs:02d}{separator}{millis:03d}"
+
+
+def _subtitle_text(item: dict[str, Any]) -> str:
+    return " ".join(str(item.get("text", "")).split())
+
+
+def format_srt(segments: list[dict[str, Any]]) -> str:
+    blocks: list[str] = []
+    for item in segments:
+        text = _subtitle_text(item)
+        if not text:
+            continue
+        start = float(item.get("start", 0.0))
+        end = max(start, float(item.get("end", start)))
+        blocks.append(
+            f"{len(blocks) + 1}\n"
+            f"{_subtitle_timestamp(start, ',')} --> {_subtitle_timestamp(end, ',')}\n"
+            f"{text}"
+        )
+    return "\n\n".join(blocks) + ("\n" if blocks else "")
+
+
+def format_vtt(segments: list[dict[str, Any]]) -> str:
+    blocks: list[str] = []
+    for item in segments:
+        text = _subtitle_text(item)
+        if not text:
+            continue
+        start = float(item.get("start", 0.0))
+        end = max(start, float(item.get("end", start)))
+        blocks.append(
+            f"{_subtitle_timestamp(start, '.')} --> {_subtitle_timestamp(end, '.')}\n"
+            f"{text}"
+        )
+    return "WEBVTT\n\n" + "\n\n".join(blocks) + ("\n" if blocks else "")
+
+
+def _safe_export_stem(path: Path) -> str:
+    stem = re.sub(r"[^A-Za-z0-9._-]+", "_", path.stem).strip("._") or "subtitulos"
+    return stem[:60]
+
+
+def export_subtitles(segments: list[dict[str, Any]], source: Path, video_hash: str,
+                     export: str) -> list[dict[str, str]]:
+    if export not in EXPORT_FORMATS:
+        raise ValueError("export debe ser srt, vtt o both.")
+    if not segments:
+        return []
+    formats = ["srt", "vtt"] if export == "both" else [export]
+    directory = CACHE_DIR / "exports"
+    directory.mkdir(parents=True, exist_ok=True)
+    written: list[dict[str, str]] = []
+    for kind in formats:
+        content = format_srt(segments) if kind == "srt" else format_vtt(segments)
+        if not content.strip():
+            continue
+        target = directory / f"{video_hash[:16]}-{_safe_export_stem(source)}.{kind}"
+        temporary = target.with_suffix(target.suffix + ".tmp")
+        temporary.write_text(content, encoding="utf-8", newline="\n")
+        temporary.replace(target)
+        written.append({"format": kind, "path": str(target)})
+    return written
+
+
 def video_transcribe(args: dict[str, Any], cfg: dict[str, Any]) -> dict[str, Any]:
     _raise_if_cancelled()
     path = resolve_video(str(args.get("path", "")), cfg, allow_audio=True)
+    export = args.get("export")
+    if export is not None and export not in EXPORT_FORMATS:
+        raise ValueError("export debe ser srt, vtt o both.")
     meta = get_metadata(path, cfg, allow_audio=True)
-    _progress(1, 3, "metadatos leídos")
+    _progress(1, 3, "metadatos le\u00eddos")
     if not meta["has_audio"]:
         subtitles = find_subtitles(path, cfg, meta["duration_seconds"])
         if subtitles:
-            lines = ["El vídeo no contiene pista de audio; se muestran los subtítulos disponibles (laterales o incrustados)."]
-            lines.extend(f"[{format_time(item['start'])}–{format_time(item['end'])}] {item['text']}" for item in subtitles[:200])
-            _progress(3, 3, "subtítulos listos")
+            lines = ["El v\u00eddeo no contiene pista de audio; se muestran los subt\u00edtulos disponibles (laterales o incrustados)."]
+            lines.extend(f"[{format_time(item['start'])}\u2013{format_time(item['end'])}] {item['text']}" for item in subtitles[:200])
+            if export:
+                written = export_subtitles(subtitles, path, hash_file(path), export)
+                lines.extend(f"Subt\u00edtulos exportados ({item['format']}): {item['path']}" for item in written)
+            _progress(3, 3, "subt\u00edtulos listos")
             return tool_result("\n".join(lines))
         _progress(3, 3, "sin audio")
-        return tool_result("El vídeo no contiene una pista de audio.")
+        return tool_result("El v\u00eddeo no contiene una pista de audio.")
+    video_hash = hash_file(path)
     try:
-        audio = transcribe_audio(path, cfg, meta["duration_seconds"], hash_file(path))
+        audio = transcribe_audio(path, cfg, meta["duration_seconds"], video_hash)
     except RuntimeError as exc:
         _raise_if_cancelled()
         subtitles = find_subtitles(path, cfg, meta["duration_seconds"])
         if not subtitles:
             raise
-        # Whisper es opcional: si no está instalado/configurado pero hay
-        # subtítulos laterales o incrustados, se devuelven como fuente textual.
+        # Whisper es opcional: si no est\u00e1 instalado/configurado pero hay
+        # subt\u00edtulos laterales o incrustados, se devuelven como fuente textual.
         lines = [f"Whisper no disponible ({exc}).",
-                 "Subtítulos detectados (fuente textual local, no Whisper):"]
-        lines.extend(f"[{format_time(item['start'])}–{format_time(item['end'])}] {item['text']}" for item in subtitles[:200])
-        _progress(3, 3, "subtítulos listos")
+                 "Subt\u00edtulos detectados (fuente textual local, no Whisper):"]
+        lines.extend(f"[{format_time(item['start'])}\u2013{format_time(item['end'])}] {item['text']}" for item in subtitles[:200])
+        if export:
+            written = export_subtitles(subtitles, path, video_hash, export)
+            lines.extend(f"Subt\u00edtulos exportados ({item['format']}): {item['path']}" for item in written)
+        _progress(3, 3, "subt\u00edtulos listos")
         return tool_result("\n".join(lines))
-    _progress(2, 3, "transcripción lista")
-    lines = ["Transcripción local con marcas temporales; no es diarización de hablantes.",
+    _progress(2, 3, "transcripci\u00f3n lista")
+    lines = ["Transcripci\u00f3n local con marcas temporales; no es diarizaci\u00f3n de hablantes.",
              f"Idioma detectado: {audio.get('language') or 'no determinado'} | Motor: {audio['transcription_backend']} | Modelo local: {audio['model']}"]
-    lines.extend(f"[{format_time(item['start'])}–{format_time(item['end'])}] {item['text']}" for item in audio.get("segments", []))
-    lines.append("\nSilencios detectados por FFmpeg (pueden coexistir con música o ambiente):")
-    lines.extend(f"- {format_time(item['start'])}–{format_time(item['end'])}" for item in audio.get("silences", []))
-    lines.append("\nClasificación de sonidos no verbales: no disponible (Whisper es reconocimiento de voz, no clasificador acústico).")
-    _progress(3, 3, "transcripción completada")
+    lines.extend(f"[{format_time(item['start'])}\u2013{format_time(item['end'])}] {item['text']}" for item in audio.get("segments", []))
+    lines.append("\nSilencios detectados por FFmpeg (pueden coexistir con m\u00fasica o ambiente):")
+    lines.extend(f"- {format_time(item['start'])}\u2013{format_time(item['end'])}" for item in audio.get("silences", []))
+    lines.append("\nClasificaci\u00f3n de sonidos no verbales: no disponible (Whisper es reconocimiento de voz, no clasificador ac\u00fasticol).")
+    lines.append("Diarizaci\u00f3n de hablantes: no disponible (speaker=null; no se atribuyen voces).")
+    lines.append("Eventos de audio no verbales (m\u00fasica, golpes, ambiente): no disponibles; solo silencios FFmpeg.")
+    if export:
+        written = export_subtitles(audio.get("segments", []), path, video_hash, export)
+        if written:
+            lines.extend(f"Subt\u00edtulos exportados ({item['format']}): {item['path']}" for item in written)
+        else:
+            lines.append("No se exportaron subt\u00edtulos: la transcripci\u00f3n no contiene segmentos con texto.")
+    _progress(3, 3, "transcripci\u00f3n completada")
     return tool_result("\n".join(lines))
 
 
@@ -892,18 +1029,135 @@ def video_info(args: dict[str, Any], cfg: dict[str, Any]) -> dict[str, Any]:
     return tool_result(json.dumps(meta, ensure_ascii=False, indent=2))
 
 
+def _encode_continuation(tool: str, video_hash: str, key: str, group: int, size: int,
+                         token_budget: int, resolution: int, extra: dict[str, Any] | None = None) -> str:
+    payload: dict[str, Any] = {
+        "tool": tool,
+        "hash": video_hash,
+        "key": key,
+        "group": group,
+        "size": size,
+        "token_budget": token_budget,
+        "resolution": resolution,
+    }
+    if extra:
+        payload.update(extra)
+    raw = json.dumps(payload, separators=(",", ":"), sort_keys=True).encode("utf-8")
+    return base64.urlsafe_b64encode(raw).decode("ascii").rstrip("=")
+
+
+def _decode_continuation(token: Any, tool: str) -> dict[str, Any]:
+    if not isinstance(token, str) or not token.strip():
+        raise ValueError("continuation debe ser un token no vacío devuelto por video_analyze o video_detail.")
+    text = token.strip()
+    try:
+        padded = text + "=" * (-len(text) % 4)
+        payload = json.loads(base64.urlsafe_b64decode(padded.encode("ascii")).decode("utf-8"))
+    except Exception as exc:
+        raise ValueError("continuation no es un token válido.") from exc
+    if not isinstance(payload, dict) or payload.get("tool") != tool:
+        raise ValueError(f"continuation no corresponde a la herramienta {tool}.")
+    if (not isinstance(payload.get("hash"), str) or not isinstance(payload.get("key"), str)
+            or not isinstance(payload.get("group"), int) or isinstance(payload.get("group"), bool)
+            or not isinstance(payload.get("size"), int) or isinstance(payload.get("size"), bool)):
+        raise ValueError("continuation está incompleto o dañado.")
+    if payload["group"] < 0 or payload["size"] < 1:
+        raise ValueError("continuation contiene valores fuera de rango.")
+    return payload
+
+
+def _parse_group_size(args: dict[str, Any], cfg: dict[str, Any]) -> int | None:
+    value = args.get("group_size")
+    if value is None:
+        # Con auto_continue_analysis activo, las respuestas grandes se dividen solas
+        # en grupos de hasta 8 fotogramas y ofrecen el token para seguir.
+        return 8 if cfg.get("auto_continue_analysis", True) else None
+    if isinstance(value, bool) or not isinstance(value, int):
+        raise ValueError("group_size debe ser un entero entre 1 y 48.")
+    if not 1 <= value <= 48:
+        raise ValueError("group_size debe estar entre 1 y 48.")
+    return value
+
+
+def _continuation_slice(tool: str, frames: list[tuple[str, bytes]], video_hash: str,
+                        payload: dict[str, Any]) -> tuple[list[tuple[str, bytes]], str]:
+    size, index, total = payload["size"], payload["group"], len(frames)
+    start = index * size
+    if start >= total:
+        raise ValueError("continuation apunta a un grupo sin fotogramas; el análisis ya estaba completo.")
+    group = frames[start:start + size]
+    count = math.ceil(total / size)
+    lines = [f"Grupo de fotogramas {index + 1} de {count} (fotogramas {start + 1}–{start + len(group)} de {total})."]
+    if start + len(group) < total:
+        extra = {k: payload[k] for k in ("start", "end", "fps") if k in payload}
+        token = _encode_continuation(
+            tool, video_hash, payload["key"], index + 1, size,
+            int(payload.get("token_budget", 8000)), int(payload.get("resolution", 640)), extra,
+        )
+        lines.append(
+            f"Hay más fotogramas en el siguiente grupo; para continuar automáticamente vuelve a llamar a {tool} "
+            f"con continuation=\"{token}\" (mismo path)."
+        )
+    else:
+        lines.append("Último grupo de fotogramas: no hay continuación pendiente.")
+    return group, "\n".join(lines)
+
+
+def _group_current(frames: list[tuple[str, bytes]], tool: str, video_hash: str, key: str,
+                   group_size: int | None, token_budget: int, resolution: int,
+                   extra: dict[str, Any] | None = None) -> tuple[list[tuple[str, bytes]], str]:
+    """Devuelve el primer grupo y la nota de continuación cuando group_size divide los fotogramas."""
+    if group_size is None or len(frames) <= group_size:
+        if group_size is not None:
+            return frames, f"Grupo de fotogramas 1 de 1 (fotogramas 1–{len(frames)} de {len(frames)}). Último grupo: no hay continuación pendiente."
+        return frames, ""
+    group = frames[:group_size]
+    count = math.ceil(len(frames) / group_size)
+    next_token = _encode_continuation(tool, video_hash, key, 1, group_size, token_budget, resolution, extra)
+    lines = [
+        f"Grupo de fotogramas 1 de {count} (fotogramas 1–{len(group)} de {len(frames)}).",
+        f"Hay más fotogramas en el siguiente grupo; para continuar automáticamente vuelve a llamar a {tool} "
+        f"con continuation=\"{next_token}\" (mismo path).",
+    ]
+    return group, "\n".join(lines)
+
+
 def video_analyze(args: dict[str, Any], cfg: dict[str, Any]) -> dict[str, Any]:
     _raise_if_cancelled()
     path = resolve_video(str(args.get("path", "")), cfg)
     meta = get_metadata(path, cfg)
     _progress(1, 4, "metadatos leídos")
+    include_audio = args.get("include_audio", cfg.get("audio_enabled", False))
+    if not isinstance(include_audio, bool):
+        raise ValueError("include_audio debe ser booleano.")
+    continuation = args.get("continuation")
+    if continuation is not None:
+        payload = _decode_continuation(continuation, "video_analyze")
+        video_hash = hash_file(path)
+        if payload["hash"] != video_hash:
+            raise ValueError("continuation pertenece a otro vídeo; repite video_analyze sin continuation.")
+        cached = _load_cached_analysis(cache_path(video_hash, payload["key"]))
+        if cached is None:
+            raise ValueError("La caché del análisis ya no está disponible; repite video_analyze sin continuation.")
+        frames, scenes = cached
+        group_frames, note = _continuation_slice("video_analyze", frames, video_hash, payload)
+        _progress(3, 4, "fotogramas recuperados de la caché")
+        resolution = int(payload.get("resolution", cfg["resolution"]))
+        token_budget = int(payload.get("token_budget", cfg.get("token_budget", 8000)))
+        message = _summary(meta, [t for t, _ in group_frames], scenes, video_hash, token_budget, resolution)
+        message += "\n" + note
+        if include_audio:
+            message = _append_audio_context(message, path, cfg, meta, group_frames, video_hash)
+        else:
+            message += "\n\nTranscripción omitida (audio_enabled/include_audio está desactivado)."
+        message = _append_subtitles(message, path, cfg, meta["duration_seconds"])
+        _progress(4, 4, "grupo de continuación completado")
+        return tool_result(message, group_frames)
     requested_fps = float(args.get("fps", cfg["fps"]))
     resolution = int(args.get("resolution", cfg["resolution"]))
     token_budget = int(args.get("token_budget", cfg.get("token_budget", 8000)))
     maximum = min(int(args.get("max_frames", cfg["max_frames"])), int(cfg["max_frames"]))
-    include_audio = args.get("include_audio", cfg.get("audio_enabled", False))
-    if not isinstance(include_audio, bool):
-        raise ValueError("include_audio debe ser booleano.")
+    group_size = _parse_group_size(args, cfg)
     if not 512 <= token_budget <= 65536:
         raise ValueError("token_budget debe estar entre 512 y 65536 tokens.")
     maximum = budget_max_frames(token_budget, resolution, maximum)
@@ -920,30 +1174,31 @@ def video_analyze(args: dict[str, Any], cfg: dict[str, Any]) -> dict[str, Any]:
     cached = _load_cached_analysis(cache)
     if cached is not None:
         frames, scenes = cached
-        message = _summary(meta, [t for t, _ in frames], scenes, video_hash, token_budget, resolution)
-        if include_audio:
-            message = _append_audio_context(message, path, cfg, meta, frames, video_hash)
-        else:
-            message += "\n\nTranscripción omitida (audio_enabled/include_audio está desactivado)."
-        message = _append_subtitles(message, path, cfg, meta["duration_seconds"])
-        _progress(4, 4, "análisis completado")
-        return tool_result(message, frames)
-    scenes = _scene_times(path, cfg, 0.0, meta["duration_seconds"],
-                          (1, 4, "Detectando escenas con FFmpeg"))
-    _progress(2, 4, "escenas detectadas")
-    stamps = choose_timestamps(meta["duration_seconds"], scenes, 0.0, meta["duration_seconds"], requested_fps, maximum)
-    frames = extract_frames(path, stamps, cfg, resolution, meta["fps"],
-                            (2, 4, "Extrayendo fotogramas con FFmpeg"))
-    _progress(3, 4, "fotogramas extraídos")
-    _save_cached_frames(cache, video_hash, frames, scenes, video_hash=video_hash)
-    message = _summary(meta, [t for t, _ in frames], scenes, video_hash, token_budget, resolution)
+        _progress(3, 4, "fotogramas recuperados de la caché")
+    else:
+        with _progress_heartbeat(1, 4, "Detectando escenas con FFmpeg"):
+            scenes = _scene_times(path, cfg, 0.0, meta["duration_seconds"],
+                                  (1, 4, "Detectando escenas con FFmpeg"))
+        _progress(2, 4, "escenas detectadas")
+        stamps = choose_timestamps(meta["duration_seconds"], scenes, 0.0, meta["duration_seconds"], requested_fps, maximum)
+        frames = extract_frames(path, stamps, cfg, resolution, meta["fps"],
+                                (2, 4, "Extrayendo fotogramas con FFmpeg"))
+        _progress(3, 4, "fotogramas extraídos")
+        _save_cached_frames(cache, video_hash, frames, scenes, video_hash=video_hash)
+    group_frames, note = _group_current(
+        frames, "video_analyze", video_hash, key, group_size, token_budget, resolution
+    )
+    message = _summary(meta, [t for t, _ in group_frames], scenes, video_hash, token_budget, resolution)
+    if note:
+        message += "\n" + note
     if include_audio:
-        message = _append_audio_context(message, path, cfg, meta, frames, video_hash)
+        message = _append_audio_context(message, path, cfg, meta, group_frames, video_hash)
     else:
         message += "\n\nTranscripción omitida (audio_enabled/include_audio está desactivado)."
     message = _append_subtitles(message, path, cfg, meta["duration_seconds"])
     _progress(4, 4, "análisis completado")
-    return tool_result(message, frames)
+    return tool_result(message, group_frames)
+
 
 def _parse_timestamp_seconds(value: str) -> float:
     text = value.strip().replace(",", ".")
@@ -1206,6 +1461,32 @@ def video_detail(args: dict[str, Any], cfg: dict[str, Any]) -> dict[str, Any]:
     path = resolve_video(str(args.get("path", "")), cfg)
     meta = get_metadata(path, cfg)
     _progress(1, 3, "metadatos leídos")
+    include_audio = args.get("include_audio", False)
+    if not isinstance(include_audio, bool):
+        raise ValueError("include_audio debe ser booleano.")
+    continuation = args.get("continuation")
+    if continuation is not None:
+        payload = _decode_continuation(continuation, "video_detail")
+        video_hash = hash_file(path)
+        if payload["hash"] != video_hash:
+            raise ValueError("continuation pertenece a otro vídeo; repite video_detail sin continuation.")
+        cached = _load_cached_analysis(cache_path(video_hash, payload["key"]))
+        if cached is None:
+            raise ValueError("La caché del detalle ya no está disponible; repite video_detail sin continuation.")
+        frames, scenes = cached
+        group_frames, note = _continuation_slice("video_detail", frames, video_hash, payload)
+        start = float(payload.get("start", 0.0))
+        end = float(payload.get("end", meta["duration_seconds"]))
+        resolution = int(payload.get("resolution", cfg["resolution"]))
+        token_budget = int(payload.get("token_budget", cfg.get("token_budget", 8000)))
+        estimated = len(group_frames) * estimate_tokens_per_frame(resolution)
+        msg = (f"Continuación del detalle visual {format_time(start)}–{format_time(end)}; no es vídeo nativo.\n"
+               f"Presupuesto solicitado: {token_budget}; estimación heurística de fotogramas: {estimated} tokens (no es uso medido del modelo).\n"
+               f"Cortes de escena detectados: {', '.join(format_time(t) for t in scenes[:50]) or 'ninguno'}.\n"
+               f"{note}\n"
+               "Observa las imágenes adjuntas y distingue movimiento visible de lo que no se puede inferir entre muestras.")
+        _progress(3, 3, "grupo de continuación completado")
+        return tool_result(msg, group_frames)
     start = parse_time(args.get("start", 0))
     end = parse_time(args.get("end", meta["duration_seconds"]))
     if end <= start or end > meta["duration_seconds"] + 0.01:
@@ -1216,9 +1497,7 @@ def video_detail(args: dict[str, Any], cfg: dict[str, Any]) -> dict[str, Any]:
     maximum = min(int(args.get("max_frames", 12)), int(cfg["max_frames"]), 32)
     resolution = int(args.get("resolution", cfg["resolution"]))
     token_budget = int(args.get("token_budget", cfg.get("token_budget", 8000)))
-    include_audio = args.get("include_audio", False)
-    if not isinstance(include_audio, bool):
-        raise ValueError("include_audio debe ser booleano.")
+    group_size = _parse_group_size(args, cfg)
     if not 512 <= token_budget <= 65536:
         raise ValueError("token_budget debe estar entre 512 y 65536 tokens.")
     if not 0 < fps <= 15 or not 1 <= maximum <= 32 or not 128 <= resolution <= 2048:
@@ -1232,15 +1511,20 @@ def video_detail(args: dict[str, Any], cfg: dict[str, Any]) -> dict[str, Any]:
     if cached is not None:
         frames, scenes = cached
     else:
-        scenes = _scene_times(path, cfg, start, end,
-                              (1, 3, "Detectando escenas con FFmpeg"))
+        with _progress_heartbeat(1, 3, "Detectando escenas con FFmpeg"):
+            scenes = _scene_times(path, cfg, start, end,
+                                  (1, 3, "Detectando escenas con FFmpeg"))
         stamps = choose_timestamps(meta["duration_seconds"], scenes, start, end, fps, maximum)
         frames = extract_frames(path, stamps, cfg, resolution, meta["fps"],
                                 (1, 3, "Extrayendo fotogramas con FFmpeg"))
         _save_cached_frames(cache, video_hash, frames, scenes,
                             interval=[start, end], fps=fps, resolution=resolution)
+    group_frames, note = _group_current(
+        frames, "video_detail", video_hash, key, group_size, token_budget, resolution,
+        extra={"start": start, "end": end, "fps": fps},
+    )
     _progress(2, 3, "fotogramas listos")
-    estimated = len(frames) * estimate_tokens_per_frame(resolution)
+    estimated = len(group_frames) * estimate_tokens_per_frame(resolution)
     subtitle_entries = [
         item for item in find_subtitles(path, cfg, meta["duration_seconds"])
         if item["end"] >= start and item["start"] <= end
@@ -1269,14 +1553,16 @@ def video_detail(args: dict[str, Any], cfg: dict[str, Any]) -> dict[str, Any]:
             interval_context.append(f"No se pudo transcribir el intervalo: {exc}")
     elif include_audio:
         interval_context.append("El vídeo no contiene pista de audio.")
-    msg = (f"Detalle visual del intervalo {format_time(start)}–{format_time(end)}. Se muestrearon {len(frames)} fotogramas a {fps:g} fps como máximo; no es vídeo nativo.\n"
+    msg = (f"Detalle visual del intervalo {format_time(start)}–{format_time(end)}. Se muestrearon {len(group_frames)} fotogramas a {fps:g} fps como máximo; no es vídeo nativo.\n"
            f"Presupuesto solicitado: {token_budget}; estimación heurística de fotogramas: {estimated} tokens (no es uso medido del modelo).\n"
            f"Cortes de escena detectados: {', '.join(format_time(t) for t in scenes[:50]) or 'ninguno'}.\n"
            "Observa las imágenes adjuntas y distingue movimiento visible de lo que no se puede inferir entre muestras.")
+    if note:
+        msg += "\n" + note
     if interval_context:
         msg += "\n\n" + "\n".join(interval_context)
     _progress(3, 3, "detalle completado")
-    return tool_result(msg, frames)
+    return tool_result(msg, group_frames)
 
 
 def video_frame(args: dict[str, Any], cfg: dict[str, Any]) -> dict[str, Any]:
@@ -1297,6 +1583,57 @@ def video_frame(args: dict[str, Any], cfg: dict[str, Any]) -> dict[str, Any]:
     return tool_result(f"Fotograma puntual en {frames[0][0]}; es una imagen fija, no una secuencia temporal.", frames)
 
 
+def video_ocr(args: dict[str, Any], cfg: dict[str, Any]) -> dict[str, Any]:
+    """OCR local opcional con Tesseract sobre una imagen o un fotograma de vídeo."""
+    _raise_if_cancelled()
+    raw = str(args.get("path", "")).strip()
+    if not raw:
+        raise ValueError("Indica la ruta local de una imagen o de un vídeo.")
+    language = str(args.get("language", cfg.get("ocr_language", "spa"))).strip()
+    if not find_tesseract():
+        raise RuntimeError(
+            "No se encontró Tesseract. Configura TESSERACT_CMD o añade tesseract.exe a PATH; "
+            "no se contacta ningún servicio OCR externo."
+        )
+    _progress(1, 3, "preparando imagen para OCR")
+    candidate = raw.strip('"')
+    suffix = Path(candidate).suffix.lower()
+    if suffix in IMAGE_EXTENSIONS:
+        image_path = resolve_image(raw, cfg)
+        label = f"imagen {image_path.name}"
+        with _progress_heartbeat(2, 3, "Tesseract procesa la imagen (OCR local)"):
+            text = ocr_image(image_path, language=language)
+        _progress(3, 3, "OCR completado")
+    else:
+        path = resolve_video(raw, cfg)
+        meta = get_metadata(path, cfg)
+        stamp = parse_time(args.get("time", 0))
+        if stamp >= meta["duration_seconds"]:
+            raise ValueError(f"La marca de tiempo debe ser inferior a {meta['duration_seconds']} s.")
+        resolution = int(args.get("resolution", cfg["resolution"]))
+        if not 128 <= resolution <= 2048:
+            raise ValueError("resolution debe estar entre 128 y 2048 píxeles.")
+        frames = extract_frames(path, [stamp], cfg, resolution, meta["fps"], (1, 3, "Extrayendo fotograma para OCR"))
+        if not frames:
+            raise RuntimeError("FFmpeg no pudo extraer un fotograma en esa marca de tiempo.")
+        _raise_if_cancelled()
+        CACHE_DIR.mkdir(parents=True, exist_ok=True)
+        with tempfile.TemporaryDirectory(prefix="ocr-frame-", dir=CACHE_DIR) as temporary:
+            image_path = Path(temporary) / "frame.jpg"
+            image_path.write_bytes(frames[0][1])
+            label = f"fotograma del vídeo en {frames[0][0]}"
+            with _progress_heartbeat(2, 3, "Tesseract procesa el fotograma (OCR local)"):
+                text = ocr_image(image_path, language=language)
+        _progress(3, 3, "OCR completado")
+    clean = text.strip()
+    lines = [
+        f"OCR local con Tesseract ({language}) sobre {label}; puede contener errores de reconocimiento.",
+        "Fuente: imagen local; no se envió nada a servicios externos.",
+    ]
+    lines.append(clean if clean else "No se detectó texto legible en la imagen.")
+    return tool_result("\n".join(lines))
+
+
 def _is_loopback_url(value: Any) -> bool:
     try:
         parsed = urlsplit(str(value))
@@ -1313,7 +1650,7 @@ def video_configure(args: dict[str, Any], cfg: dict[str, Any]) -> dict[str, Any]
                "cache_days", "audio_enabled", "audio_stream_index", "ffmpeg", "ffprobe", "llama_server_url",
                "llama_backend_url", "whisper_model_path",
                "whisper_device", "whisper_compute_type", "whisper_cpu_threads", "audio_chunk_seconds",
-               "silence_threshold_db", "silence_min_seconds"}
+               "silence_threshold_db", "silence_min_seconds", "ocr_language", "auto_continue_analysis"}
     updates = {k: v for k, v in args.items() if k in allowed}
     roots = args.get("authorized_roots")
     if roots is not None:
@@ -1351,6 +1688,13 @@ def video_configure(args: dict[str, Any], cfg: dict[str, Any]) -> dict[str, Any]
             if not model_path.is_dir():
                 raise ValueError(f"whisper_model_path debe ser un directorio de modelo local existente: {model_path}")
             updates["whisper_model_path"] = str(model_path)
+    if "ocr_language" in updates:
+        value = str(updates["ocr_language"]).strip()
+        if not re.fullmatch(r"[A-Za-z0-9_]+(?:\+[A-Za-z0-9_]+)*", value):
+            raise ValueError("ocr_language debe contener códigos Tesseract separados por '+' (ejemplo: spa o spa+eng).")
+        updates["ocr_language"] = value
+    if "auto_continue_analysis" in updates and not isinstance(updates["auto_continue_analysis"], bool):
+        raise ValueError("auto_continue_analysis debe ser booleano.")
     if "whisper_device" in updates and str(updates["whisper_device"]).lower() not in {"cpu", "cuda"}:
         raise ValueError("whisper_device debe ser cpu o cuda.")
     if "whisper_compute_type" in updates and str(updates["whisper_compute_type"]) not in {"int8", "int8_float16", "float16", "float32"}:
@@ -1427,6 +1771,17 @@ def video_setup(cfg: dict[str, Any]) -> dict[str, Any]:
     checks["vision_ready"] = modalities.get("vision") if modalities else None
     checks["native_video_advertised"] = modalities.get("video") if modalities else None
     checks["pillow_perceptual_dedup"] = _pillow_check()
+    try:
+        tesseract_path = find_tesseract()
+        checks["ocr"] = {
+            "ok": bool(tesseract_path),
+            "path": tesseract_path,
+            "language": cfg.get("ocr_language", "spa"),
+            "message": "OCR local opcional con Tesseract; no se ejecuta durante video_setup." if tesseract_path
+            else "Tesseract no encontrado; video_ocr no estará disponible hasta configurarlo.",
+        }
+    except RuntimeError as exc:
+        checks["ocr"] = {"ok": False, "message": str(exc)}
     whisper_installed = importlib.util.find_spec("faster_whisper") is not None
     model_value = str(cfg.get("whisper_model_path", "")).strip()
     model_path = Path(model_value).expanduser() if model_value else None
@@ -1512,12 +1867,13 @@ def clean_cache(cfg: dict[str, Any]) -> int:
 
 TOOL_DEFINITIONS = [
     {"name": "video_info", "description": "Obtiene metadatos locales del vídeo sin enviar imágenes al modelo.", "inputSchema": {"type": "object", "properties": {"path": {"type": "string", "description": "Ruta absoluta a un vídeo local autorizado."}}, "required": ["path"]}},
-    {"name": "video_transcribe", "description": "Extrae el audio con FFmpeg y transcribe localmente con faster-whisper un vídeo o un audio suelto (WAV, MP3, M4A, AAC, FLAC, OGG, OPUS, WMA, AIFF); devuelve segmentos fechados y silencios detectados. Si Whisper no está disponible, devuelve subtítulos laterales o incrustados. Requiere un modelo Whisper local configurado.", "inputSchema": {"type": "object", "properties": {"path": {"type": "string", "description": "Ruta absoluta a un vídeo o audio local autorizado."}}, "required": ["path"]}},
-    {"name": "video_analyze", "description": "Detecta cortes, devuelve fotogramas fechados y, si include_audio/audio_enabled está activado, sincroniza la transcripción local de Whisper con los fotogramas que caen dentro de cada intervalo hablado. Añade subtítulos laterales o incrustados cuando existen.", "inputSchema": {"type": "object", "properties": {"path": {"type": "string"}, "fps": {"type": "number", "description": "Cadencia objetivo de cobertura temporal (por defecto 0.2)."}, "resolution": {"type": "integer"}, "max_frames": {"type": "integer", "description": "Hasta el máximo configurado (predeterminado 8)."}, "token_budget": {"type": "integer", "description": "Presupuesto aproximado de tokens visuales (1 imagen como mínimo)."}, "include_audio": {"type": "boolean", "description": "Incluye transcripción y silencios; requiere faster-whisper y modelo local."}}, "required": ["path"]}},
-    {"name": "video_detail", "description": "Muestrea un intervalo corto a más detalle; usa marcas HH:MM:SS o segundos.", "inputSchema": {"type": "object", "properties": {"path": {"type": "string"}, "start": {"type": ["string", "number"]}, "end": {"type": ["string", "number"]}, "include_audio": {"type": "boolean", "description": "Transcribe solo el intervalo local con faster-whisper."}, "fps": {"type": "number"}, "resolution": {"type": "integer"}, "max_frames": {"type": "integer"}, "token_budget": {"type": "integer"}}, "required": ["path", "start", "end"]}},
+    {"name": "video_transcribe", "description": "Extrae el audio con FFmpeg y transcribe localmente con faster-whisper un vídeo o un audio suelto (WAV, MP3, M4A, AAC, FLAC, OGG, OPUS, WMA, AIFF); devuelve segmentos fechados y silencios detectados. Opcionalmente exporta subtítulos SRT/VTT a la caché local. Si Whisper no está disponible, devuelve subtítulos laterales o incrustados. Requiere un modelo Whisper local configurado. No hay diarización ni clasificador de sonidos no verbales.", "inputSchema": {"type": "object", "properties": {"path": {"type": "string", "description": "Ruta absoluta a un vídeo o audio local autorizado."}, "export": {"type": "string", "enum": ["srt", "vtt", "both"], "description": "Exporta la transcripción como subtítulos en la caché local (no sobrescribe archivos junto al vídeo)."}}, "required": ["path"]}},
+    {"name": "video_analyze", "description": "Detecta cortes, devuelve fotogramas fechados y, si include_audio/audio_enabled está activado, sincroniza la transcripción local de Whisper con los fotogramas que caen dentro de cada intervalo hablado. Añade subtítulos laterales o incrustados cuando existen. Con group_size devuelve los fotogramas en grupos y ofrece un token continuation para seguir automáticamente.", "inputSchema": {"type": "object", "properties": {"path": {"type": "string"}, "fps": {"type": "number", "description": "Cadencia objetivo de cobertura temporal (por defecto 0.2)."}, "resolution": {"type": "integer"}, "max_frames": {"type": "integer", "description": "Hasta el máximo configurado (predeterminado 8)."}, "token_budget": {"type": "integer", "description": "Presupuesto aproximado de tokens visuales (1 imagen como mínimo)."}, "include_audio": {"type": "boolean", "description": "Incluye transcripción y silencios; requiere faster-whisper y modelo local."}, "group_size": {"type": "integer", "description": "Fotogramas por grupo (1–48) para dividir la respuesta; sin él se devuelven todos."}, "continuation": {"type": "string", "description": "Token devuelto por una llamada anterior para obtener el siguiente grupo de fotogramas."}}, "required": ["path"]}},
+    {"name": "video_detail", "description": "Muestrea un intervalo corto a más detalle; usa marcas HH:MM:SS o segundos. Admite group_size y continuation para continuar por grupos de fotogramas.", "inputSchema": {"type": "object", "properties": {"path": {"type": "string"}, "start": {"type": ["string", "number"]}, "end": {"type": ["string", "number"]}, "include_audio": {"type": "boolean", "description": "Transcribe solo el intervalo local con faster-whisper."}, "fps": {"type": "number"}, "resolution": {"type": "integer"}, "max_frames": {"type": "integer"}, "token_budget": {"type": "integer"}, "group_size": {"type": "integer", "description": "Fotogramas por grupo (1–48)."}, "continuation": {"type": "string", "description": "Token para obtener el siguiente grupo del mismo intervalo."}}, "required": ["path", "start", "end"]}},
     {"name": "video_frame", "description": "Extrae un fotograma fijo de una marca temporal y lo devuelve como imagen al modelo.", "inputSchema": {"type": "object", "properties": {"path": {"type": "string"}, "time": {"type": ["string", "number"]}, "resolution": {"type": "integer"}}, "required": ["path", "time"]}},
-    {"name": "video_configure", "description": "Actualiza configuración local: rutas autorizadas, FFmpeg, límites visuales, Whisper local (modelo/dispositivo/chunks), pista de audio, subtítulos, audio y endpoints de comprobación.", "inputSchema": {"type": "object", "properties": {"authorized_roots": {"type": "array", "items": {"type": "string"}}, "ffmpeg": {"type": "string"}, "ffprobe": {"type": "string"}, "fps": {"type": "number"}, "resolution": {"type": "integer"}, "max_frames": {"type": "integer"}, "token_budget": {"type": "integer"}, "max_duration_seconds": {"type": "integer"}, "max_file_bytes": {"type": "integer"}, "scene_threshold": {"type": "number"}, "cache_days": {"type": "integer"}, "audio_enabled": {"type": "boolean"}, "audio_stream_index": {"type": "integer"}, "whisper_model_path": {"type": "string", "description": "Directorio local predescargado del modelo faster-whisper; no acepta descarga automática."}, "whisper_device": {"type": "string", "enum": ["cpu", "cuda"]}, "whisper_compute_type": {"type": "string", "enum": ["int8", "int8_float16", "float16", "float32"]}, "whisper_cpu_threads": {"type": "integer"}, "audio_chunk_seconds": {"type": "integer"}, "silence_threshold_db": {"type": "number"}, "silence_min_seconds": {"type": "number"}, "llama_server_url": {"type": "string"}, "llama_backend_url": {"type": "string"}}}},
-    {"name": "video_setup", "description": "Comprueba FFmpeg/FFprobe, endpoints locales, Pillow y disponibilidad de faster-whisper/modelo local sin cargar inferencia.", "inputSchema": {"type": "object", "properties": {}}},
+    {"name": "video_ocr", "description": "OCR local opcional con Tesseract sobre una imagen autorizada o un fotograma de vídeo en la marca indicada. No usa servicios externos; devuelve el texto tal cual con aviso de posibles errores.", "inputSchema": {"type": "object", "properties": {"path": {"type": "string", "description": "Ruta local de una imagen (PNG/JPG/BMP/TIFF/WEBP) o de un vídeo."}, "time": {"type": ["string", "number"], "description": "Marca temporal del fotograma si path es un vídeo (por defecto 0)."}, "language": {"type": "string", "description": "Idioma Tesseract, por ejemplo spa o spa+eng (por defecto ocr_language)."}, "resolution": {"type": "integer", "description": "Resolución del fotograma extraído si es vídeo."}}, "required": ["path"]}},
+    {"name": "video_configure", "description": "Actualiza configuración local: rutas autorizadas, FFmpeg, límites visuales, Whisper local (modelo/dispositivo/chunks), pista de audio, subtítulos, audio, OCR local y endpoints de comprobación.", "inputSchema": {"type": "object", "properties": {"authorized_roots": {"type": "array", "items": {"type": "string"}}, "ffmpeg": {"type": "string"}, "ffprobe": {"type": "string"}, "fps": {"type": "number"}, "resolution": {"type": "integer"}, "max_frames": {"type": "integer"}, "token_budget": {"type": "integer"}, "max_duration_seconds": {"type": "integer"}, "max_file_bytes": {"type": "integer"}, "scene_threshold": {"type": "number"}, "cache_days": {"type": "integer"}, "audio_enabled": {"type": "boolean"}, "audio_stream_index": {"type": "integer"}, "whisper_model_path": {"type": "string", "description": "Directorio local predescargado del modelo faster-whisper; no acepta descarga automática."}, "whisper_device": {"type": "string", "enum": ["cpu", "cuda"]}, "whisper_compute_type": {"type": "string", "enum": ["int8", "int8_float16", "float16", "float32"]}, "whisper_cpu_threads": {"type": "integer"}, "audio_chunk_seconds": {"type": "integer"}, "silence_threshold_db": {"type": "number"}, "silence_min_seconds": {"type": "number"}, "ocr_language": {"type": "string", "description": "Idioma Tesseract por defecto, por ejemplo spa o spa+eng."}, "auto_continue_analysis": {"type": "boolean", "description": "Permite sugerir la continuación por grupos cuando se solicita group_size."}, "llama_server_url": {"type": "string"}, "llama_backend_url": {"type": "string"}}}},
+    {"name": "video_setup", "description": "Comprueba FFmpeg/FFprobe, endpoints locales, Pillow, Tesseract y disponibilidad de faster-whisper/modelo local sin cargar inferencia.", "inputSchema": {"type": "object", "properties": {}}},
 ]
 
 
@@ -1535,6 +1891,8 @@ def dispatch(name: str, args: dict[str, Any]) -> dict[str, Any]:
             return video_detail(args, cfg)
         if name == "video_frame":
             return video_frame(args, cfg)
+        if name == "video_ocr":
+            return video_ocr(args, cfg)
         if name == "video_configure":
             return video_configure(args, cfg)
         if name == "video_setup":
@@ -1603,7 +1961,7 @@ def main() -> None:
                 protocol = requested if requested in {"2024-11-05", "2025-03-26", "2025-06-18", "2025-11-25"} else "2025-03-26"
                 send({"jsonrpc": "2.0", "id": request_id, "result": {"protocolVersion": protocol,
                       "capabilities": {"tools": {"listChanged": False}}, "serverInfo": {"name": SERVER_NAME, "version": SERVER_VERSION},
-                      "instructions": "Análisis local audiovisual. FFmpeg extrae fotogramas/audio con tiempos; faster-whisper es opcional, local y chunked. La transcripción solo se asocia a fotogramas con marcas temporales dentro del segmento. Sin servicios externos; Qwen recibe las imágenes por OpenCode, no vídeo nativo."}})
+                      "instructions": "Análisis local audiovisual. FFmpeg extrae fotogramas/audio con tiempos; faster-whisper es opcional, local y chunked; Tesseract ofrece OCR local opcional. La transcripción solo se asocia a fotogramas con marcas temporales dentro del segmento. Sin servicios externos; Qwen recibe las imágenes por OpenCode, no vídeo nativo. No hay diarización ni clasificador de sonidos no verbales."}})
             elif method == "ping":
                 send({"jsonrpc": "2.0", "id": request_id, "result": {}})
             elif method == "tools/list":
