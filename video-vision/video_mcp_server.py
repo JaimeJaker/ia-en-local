@@ -652,11 +652,6 @@ def _load_cached_analysis(cache: Path) -> tuple[list[tuple[str, bytes]], list[fl
         return None
 
 
-def _video_signature(path: Path) -> str:
-    """Content hash reused for cache identities."""
-    return hash_file(path)
-
-
 def _save_cached_frames(cache: Path, identity: str, frames: list[tuple[str, bytes]],
                         scenes: list[float], **extra: Any) -> None:
     frame_dir = CACHE_DIR / identity / "frames" / cache.stem
@@ -742,8 +737,9 @@ def choose_timestamps(duration: float, scenes: list[float], start: float, end: f
 
 def _perceptual_signature(data: bytes) -> tuple[int, bytes] | None:
     try:
-        from PIL import Image, ImageOps
         import io
+
+        from PIL import Image, ImageOps
         with Image.open(io.BytesIO(data)) as img:
             gray = ImageOps.grayscale(img)
             small = list(gray.resize((9, 8)).tobytes())
@@ -1228,7 +1224,6 @@ def video_detail(args: dict[str, Any], cfg: dict[str, Any]) -> dict[str, Any]:
     if not 0 < fps <= 15 or not 1 <= maximum <= 32 or not 128 <= resolution <= 2048:
         raise ValueError("fps debe ser 0–15, max_frames 1–32 y resolution 128–2048.")
     maximum = budget_max_frames(token_budget, resolution, maximum)
-    signature = _video_signature(path)
     video_hash = hash_file(path)
     key = f"detail-v2|{start:.3f}|{end:.3f}|{fps:g}|{resolution}|{maximum}|{token_budget}|{cfg['scene_threshold']}"
     cache = cache_path(video_hash, key)

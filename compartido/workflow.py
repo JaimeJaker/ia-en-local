@@ -2,15 +2,14 @@
 """Formatos y utilidades comunes para los flujos multimedia locales."""
 from __future__ import annotations
 
-import json
 import hashlib
+import json
 import math
 import os
 import tempfile
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Iterable
-
 
 MANIFEST_NAME = "proyecto.local.json"
 

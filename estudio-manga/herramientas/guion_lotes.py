@@ -17,8 +17,6 @@ import json
 import math
 import mimetypes
 import os
-import re
-import sys
 import time
 import urllib.request
 

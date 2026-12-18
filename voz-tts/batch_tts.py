@@ -198,9 +198,9 @@ def main(argv: list[str] | None = None) -> int:
     os.chdir(PROJECT_DIR)
     sys.path.insert(0, str(PROJECT_DIR))
     import app as voice_app
-    from narration import analyze_with_director, apply_lexicon, validate_local_endpoint
-    from audio_output import normalize_lufs
     import soundfile as sf
+    from audio_output import normalize_lufs
+    from narration import analyze_with_director, apply_lexicon, validate_local_endpoint
 
     prompt_path = voice_app._voice_path(args.voz)
     preferred_device = "cuda" if args.dispositivo == "GPU" else "cpu" if args.dispositivo == "CPU" else None

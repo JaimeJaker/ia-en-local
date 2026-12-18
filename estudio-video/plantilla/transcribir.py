@@ -31,7 +31,6 @@ def recortar(origen, destino, recorte, cola):
     with wave.open(origen, "rb") as w:
         params = w.getparams()
         canales = params.nchannels
-        ancho = params.sampwidth
         datos = np.frombuffer(w.readframes(w.getnframes()), dtype=np.int16)
 
     # Trabaja por frames para no romper audio estéreo intercalado.

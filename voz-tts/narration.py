@@ -6,9 +6,9 @@ import json
 import re
 import urllib.error
 import urllib.request
-from urllib.parse import urlsplit
 from pathlib import Path
 from typing import Any, Callable
+from urllib.parse import urlsplit
 
 PROFILE_DEFAULTS: dict[str, dict[str, float]] = {
     "Neutral": {"exaggeration": 0.42, "cfg_weight": 0.62, "temperature": 0.74, "speed": 1.00},

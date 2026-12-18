@@ -14,9 +14,8 @@ Uso:
 import argparse
 import os
 
+from comun import cargar_json, cargar_proyecto, dirs, guardar_json, natural_key
 from PIL import Image, ImageDraw, ImageFont, ImageStat
-
-from comun import cargar_proyecto, dirs, guardar_json, cargar_json, natural_key
 
 BLANCO_STD = 6.0
 ESQUIRLA_PX = 200

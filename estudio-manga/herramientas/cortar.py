@@ -11,9 +11,8 @@ import argparse
 import json
 import os
 
+from comun import cargar_proyecto, dirs, guardar_json, imagenes
 from PIL import Image, ImageDraw, ImageFont
-
-from comun import cargar_proyecto, dirs, guardar_json, imagenes, natural_key
 
 ESCALA = 8
 ANCHO_MUESTRA = 32

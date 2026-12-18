@@ -17,14 +17,13 @@ os.environ["TRANSFORMERS_OFFLINE"] = "1"
 
 import torch
 import torchaudio as ta
-from safetensors.torch import load_file as load_safetensors
-
-from chatterbox.mtl_tts import ChatterboxMultilingualTTS, Conditionals
 from chatterbox.models.s3gen import S3Gen
 from chatterbox.models.t3 import T3
 from chatterbox.models.t3.modules.t3_config import T3Config
 from chatterbox.models.tokenizers import MTLTokenizer
 from chatterbox.models.voice_encoder import VoiceEncoder
+from chatterbox.mtl_tts import ChatterboxMultilingualTTS, Conditionals
+from safetensors.torch import load_file as load_safetensors
 
 MODEL_DIR = Path(CONFIG["model_dir"])
 OUTPUT_DIR = Path(CONFIG["project_dir"]) / "salidas"

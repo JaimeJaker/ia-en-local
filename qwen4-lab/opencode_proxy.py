@@ -6,8 +6,8 @@ import argparse
 import ctypes
 import json
 import logging
-import sys
 import subprocess
+import sys
 import threading
 import time
 import urllib.error

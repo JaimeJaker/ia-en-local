@@ -19,10 +19,17 @@ jobs:
         with:
           python-version: "3.11"
           cache: pip
-          cache-dependency-path: estudio-manga/requirements.txt
+          cache-dependency-path: |
+            estudio-manga/requirements.txt
+            requirements-dev.txt
 
-      - name: Install manga test dependency
-        run: python -m pip install -r estudio-manga/requirements.txt
+      - name: Install test and lint dependencies
+        run: |
+          python -m pip install -r estudio-manga/requirements.txt
+          python -m pip install -r requirements-dev.txt
+
+      - name: Lint Python (ruff)
+        run: ruff check .
 
       - name: Test Qwen lab utilities
         run: python -B -m unittest discover -s qwen4-lab -p "test_*.py" -v
@@ -37,6 +44,10 @@ jobs:
       - name: Test Manim story generator
         working-directory: estudio-video
         run: python -B -m unittest -v test_plan2.py
+
+      - name: Validate Manim story generator
+        working-directory: estudio-video/generador
+        run: python -B generar.py --historia historia.json --validar
 
       - name: Test local narration utilities
         working-directory: voz-tts
@@ -60,3 +71,30 @@ jobs:
       - name: Test video-vision MCP
         working-directory: video-vision
         run: python -B -m unittest discover -s tests -p "test_*.py" -v
+
+  remotion-tests:
+    runs-on: windows-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: npm
+          cache-dependency-path: estudio-remotion/package-lock.json
+
+      - name: Install Remotion dependencies
+        working-directory: estudio-remotion
+        run: npm ci
+
+      - name: Lint and type-check Remotion
+        working-directory: estudio-remotion
+        run: npm run lint
+
+      - name: Test Remotion bridge
+        run: python -B -m unittest -v estudio-remotion/test_puente.py

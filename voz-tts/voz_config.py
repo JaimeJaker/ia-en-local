@@ -6,7 +6,6 @@ import os
 from pathlib import Path
 from typing import Any
 
-
 CONFIG_PATH = Path(__file__).resolve().with_name("config.json")
 
 

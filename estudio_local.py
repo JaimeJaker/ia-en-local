@@ -1,10 +1,9 @@
 # -*- coding: utf-8 -*-
 """Orquestador CLI mínimo para los cuatro flujos locales."""
-from __future__  import annotations
+from __future__ import annotations
 
 import argparse
 import json
-import os
 import platform
 import sys
 from pathlib import Path

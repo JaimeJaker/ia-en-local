@@ -17,10 +17,8 @@ import argparse
 import math
 import os
 import re
-import sys
 
-from comun import (cargar_json, cargar_proyecto, dirs, guardar_json,
-                   natural_key)
+from comun import cargar_json, cargar_proyecto, dirs, guardar_json, natural_key
 
 
 def lineas_de(obj):

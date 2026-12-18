@@ -15,6 +15,7 @@ for ruta in (ROOT, REPO):
         sys.path.insert(0, str(ruta))
 
 import puente
+
 from compartido.workflow import create_manifest, load_manifest, save_manifest
 
 

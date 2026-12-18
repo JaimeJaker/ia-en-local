@@ -10,10 +10,9 @@ from pathlib import Path
 from unittest.mock import MagicMock, patch
 
 os.environ.pop("VOZ_SOLO_UI", None)
+import app
 import torch
 from gradio.helpers import special_args
-
-import app
 
 ROOT = Path(__file__).resolve().parent
 

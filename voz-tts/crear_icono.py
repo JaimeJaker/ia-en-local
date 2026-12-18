@@ -3,6 +3,7 @@
 Ejecutar: python crear_icono.py
 """
 from pathlib import Path
+
 from PIL import Image, ImageDraw, ImageFilter
 
 DIRECTORIO = Path(__file__).resolve().parent

@@ -27,8 +27,8 @@ import tempfile
 import wave
 from pathlib import Path
 
-from comun import (cargar_json, cargar_proyecto, dirs, guardar_json,
-                   normalizar, correr_ffmpeg)
+from comun import cargar_json, cargar_proyecto, correr_ffmpeg, dirs, guardar_json, normalizar
+
 from compartido.alineacion import alinear_texto
 from compartido.workflow import validate_timeline
 
@@ -187,7 +187,9 @@ def modo_lineas(cfg, d, guion, usar_edge=False, forzar_reconvertir=False):
     total = cursor + cierre
     wav_out = os.path.join(d["voice"], "narracion.wav")
     with wave.open(wav_out, "wb") as w:
-        w.setnchannels(1); w.setsampwidth(2); w.setframerate(SR)
+        w.setnchannels(1)
+        w.setsampwidth(2)
+        w.setframerate(SR)
         w.writeframes(silencio(titulo))
         for c in chunks:
             w.writeframes(c)

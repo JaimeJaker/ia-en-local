@@ -1,0 +1,2 @@
+# Herramientas de desarrollo (lint/format); no son necesarias en tiempo de ejecucion.
+ruff==0.17.8

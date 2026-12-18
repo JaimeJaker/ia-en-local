@@ -123,7 +123,7 @@ def _gpu_info() -> str:
         )
     except (OSError, subprocess.SubprocessError):
         return "nvidia-smi fallo"
-    lineas = [l.strip() for l in out.stdout.splitlines() if l.strip()]
+    lineas = [linea.strip() for linea in out.stdout.splitlines() if linea.strip()]
     if not lineas:
         return "sin GPU"
     partes = [p.strip() for p in lineas[0].split(",")]

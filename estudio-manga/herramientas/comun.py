@@ -16,7 +16,8 @@ ROOT_MONOREPO = Path(__file__).resolve().parents[2]
 if str(ROOT_MONOREPO) not in sys.path:
     sys.path.insert(0, str(ROOT_MONOREPO))
 
-from compartido.alineacion import normalizar
+
+from compartido.alineacion import normalizar as normalizar
 
 try:
     sys.stdout.reconfigure(encoding="utf-8")

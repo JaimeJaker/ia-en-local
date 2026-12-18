@@ -10,7 +10,6 @@ Variables de entorno opcionales:
 from __future__ import annotations
 
 import gc
-from html import escape as html_escape
 import json
 import logging
 import os
@@ -19,21 +18,16 @@ import sys
 import threading
 import time
 import unicodedata
-import uuid
 import urllib.error
 import urllib.request
+import uuid
 from datetime import datetime
+from html import escape as html_escape
 from pathlib import Path
 
 PROJECT_ROOT = Path(__file__).resolve().parents[1]
 if str(PROJECT_ROOT) not in sys.path:
     sys.path.insert(0, str(PROJECT_ROOT))
-from compartido.coordinator import ResourceBusy, ResourceLease
-
-from voz_config import load_config
-from tts_engine import is_cuda_oom, select_target_device
-from ui_styles import STUDIO_CSS
-from voice_store import move_voice_to_trash, slugify_voice_name, voice_choices
 from narration import (
     EMOTIONS,
     PAUSE_MODES,
@@ -49,6 +43,12 @@ from narration import (
     split_text_exact,
     validate_local_endpoint,
 )
+from tts_engine import is_cuda_oom, select_target_device
+from ui_styles import STUDIO_CSS
+from voice_store import move_voice_to_trash, slugify_voice_name, voice_choices
+from voz_config import load_config
+
+from compartido.coordinator import ResourceBusy, ResourceLease
 
 # Configuración central compartida con lanzadores e instaladores.
 CONFIG = load_config()
@@ -76,14 +76,13 @@ if not SOLO_UI:
     import numpy as np
     import soundfile as sf
     import torch
-    from safetensors.torch import load_file as load_safetensors
-
-    from chatterbox.mtl_tts import ChatterboxMultilingualTTS, Conditionals
     from chatterbox.models.s3gen import S3Gen
     from chatterbox.models.t3 import T3
     from chatterbox.models.t3.modules.t3_config import T3Config
     from chatterbox.models.tokenizers import MTLTokenizer
     from chatterbox.models.voice_encoder import VoiceEncoder
+    from chatterbox.mtl_tts import ChatterboxMultilingualTTS, Conditionals
+    from safetensors.torch import load_file as load_safetensors
 
 MODEL_DIR = Path(CONFIG["model_dir"])
 PROJECT_DIR = Path(CONFIG["project_dir"])

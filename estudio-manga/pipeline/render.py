@@ -23,8 +23,7 @@ import sys
 sys.path.insert(0, os.path.join(
     os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "herramientas"))
 
-from comun import (cargar_json, cargar_proyecto, correr_ffmpeg, dirs,
-                   ffmpeg, slug)
+from comun import cargar_json, cargar_proyecto, correr_ffmpeg, dirs, ffmpeg, slug
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.dirname(
     os.path.abspath(__file__)))))
@@ -190,7 +189,8 @@ def split_text(texto, max_chars=92):
     palabras, out, cur = texto.split(), [], ""
     for w in palabras:
         if len(cur) + len(w) + 1 > max_chars and cur:
-            out.append(cur); cur = w
+            out.append(cur)
+            cur = w
         else:
             cur = f"{cur} {w}".strip()
     if cur:
@@ -199,15 +199,20 @@ def split_text(texto, max_chars=92):
 
 
 def ts_ass(t):
-    h = int(t // 3600); m = int(t % 3600 // 60); s = t - h * 3600 - m * 60
+    h = int(t // 3600)
+    m = int(t % 3600 // 60)
+    s = t - h * 3600 - m * 60
     return f"{h}:{m:02d}:{s:05.2f}"
 
 
 def ts_srt(t):
-    h = int(t // 3600); m = int(t % 3600 // 60); s = int(t % 60)
+    h = int(t // 3600)
+    m = int(t % 3600 // 60)
+    s = int(t % 60)
     ms = int(round((t - int(t)) * 1000))
     if ms == 1000:
-        s += 1; ms = 0
+        s += 1
+        ms = 0
     return f"{h:02d}:{m:02d}:{s:02d},{ms:03d}"
 
 

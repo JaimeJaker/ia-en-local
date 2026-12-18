@@ -489,6 +489,11 @@ Para ejecutar toda la suite offline global:
 powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\check_all.ps1
 ```
 
+`check_all.ps1` incluye también el lint de Python (`ruff`), las pruebas del
+puente de Remotion y `npm run lint`/TypeScript de `estudio-remotion`. Si `ruff`
+no está instalado, instálalo con `python -m pip install -r requirements-dev.txt`;
+sin él, `check_all.ps1` avisa y omite solo ese paso.
+
 Las rutas configurables viven en `paths.local.json`; `paths.example.json` usa
 valores vacíos para no imponer rutas de otra máquina. Copia la plantilla,
 configura los binarios y entornos locales, y opcionalmente establece

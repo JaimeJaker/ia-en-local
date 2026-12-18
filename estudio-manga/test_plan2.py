@@ -1,13 +1,12 @@
 from __future__ import annotations
 
 import json
-import shutil
 import sys
-import unittest
-from pathlib import Path
 import tempfile
+import unittest
 import wave
 import zipfile
+from pathlib import Path
 from unittest.mock import patch
 
 ROOT = Path(__file__).resolve().parent
@@ -16,14 +15,14 @@ PIPELINE = ROOT / "pipeline"
 sys.path.insert(0, str(PIPELINE))
 sys.path.insert(0, str(TOOLS))
 
+import assets
+import audio
 import cortar
 import extraer_cbz
 import fusionar_guion
 import guion_lotes
 import paneles
 import render
-import assets
-import audio
 
 
 class MangaPlan2Tests(unittest.TestCase):
@@ -254,8 +253,9 @@ class MangaPlan2Tests(unittest.TestCase):
                 self.assertEqual(run.call_count, 2)
 
     def test_synthetic_audio_to_render_pipeline_passes_ffprobe_qa(self):
-        from compartido.media import resolve_ffprobe
         from comun import cargar_proyecto, dirs
+
+        from compartido.media import resolve_ffprobe
 
         try:
             resolve_ffprobe()
@@ -330,6 +330,7 @@ class MangaPlan2Tests(unittest.TestCase):
 
     def test_shared_alignment_normalizes_spanish_accents(self):
         import comun
+
         from compartido.alineacion import alinear_texto
 
         self.assertEqual(comun.normalizar("¡Acción rápida, 2026!"), ["accion", "rapida", "2026"])

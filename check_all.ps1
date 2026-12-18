@@ -83,6 +83,28 @@ try {
         }
     }
 
+    $RuffPath = $null
+    $RuffCommand = Get-Command 'ruff' -ErrorAction SilentlyContinue
+    if ($null -ne $RuffCommand) {
+        $RuffPath = $RuffCommand.Source
+    }
+    if (-not $RuffPath) {
+        $RuffCandidate = Join-Path $MachinePaths.venv_voz_tts 'Scripts\ruff.exe'
+        if (Test-Path -LiteralPath $RuffCandidate) {
+            $RuffPath = $RuffCandidate
+        }
+    }
+    if ($RuffPath) {
+        Invoke-Step 'Lint Python (ruff)' {
+            Set-Location $RootDir
+            Invoke-CheckedCommand 'ruff check' {
+                & $RuffPath check .
+            }
+        }
+    } else {
+        Write-Host "`n[AVISO] ruff no instalado; omitiendo lint Python. Instala con: python -m pip install -r requirements-dev.txt" -ForegroundColor Yellow
+    }
+
     Invoke-Step 'Smoke estudio-manga' {
         Set-Location $RootDir
         Invoke-CheckedCommand 'pruebas estudio-manga' {
@@ -117,6 +139,20 @@ try {
             if (Test-Path -LiteralPath $SmokeOutput) {
                 Remove-Item -LiteralPath $SmokeOutput -Force
             }
+        }
+    }
+
+    Invoke-Step 'Pruebas estudio-remotion' {
+        Set-Location $RootDir
+        Invoke-CheckedCommand 'pruebas puente Remotion' {
+            & $Python311 -B -m unittest -v estudio-remotion/test_puente.py
+        }
+    }
+
+    Invoke-Step 'Lint y tipos Remotion' {
+        Set-Location (Join-Path $RootDir 'estudio-remotion')
+        Invoke-CheckedCommand 'npm run lint' {
+            cmd /c "npm run lint 2>&1"
         }
     }
 } catch {

@@ -2,16 +2,14 @@
 from __future__ import annotations
 
 import json
-import sys
 import tempfile
 import unittest
 from pathlib import Path
-from unittest.mock import MagicMock, patch
-
-import numpy as np
+from unittest.mock import patch
 
 import app
 import batch_tts
+import numpy as np
 from narration import PROFILE_DEFAULTS, default_segments
 
 

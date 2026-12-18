@@ -10,7 +10,6 @@ Solo acepta CBZ/ZIP. Para CBR/RAR, conviértelo antes a CBZ.
 import argparse
 import os
 import shutil
-import sys
 import tempfile
 import zipfile
 

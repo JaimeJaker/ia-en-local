@@ -1,0 +1,18 @@
+[tool.ruff]
+target-version = "py311"
+line-length = 120
+extend-exclude = [
+    "videos hechos de ejemplo",
+    "estudio-remotion/node_modules",
+    "estudio-remotion/.agents",
+    "estudio-remotion/.claude",
+]
+
+[tool.ruff.lint]
+select = ["E4", "E7", "E9", "F", "I"]
+# Los scripts insertan la raíz en sys.path antes de importar modulos locales.
+ignore = ["E402"]
+
+[tool.ruff.lint.per-file-ignores]
+"estudio-video/ejemplos/**" = ["F403", "F405"]
+"estudio-video/plantilla/escena.py" = ["F403", "F405"]
