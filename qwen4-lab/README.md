@@ -16,6 +16,7 @@ qwen4-lab/
   test_opencode_proxy.py pruebas del proxy y del temporizador
   test_lab_tools.py pruebas de chat, bench, agente y utilidades del proxy
   bench.py         mide TTFT, prefill, decode, VRAM y RAM; guarda JSON+CSV
+  regression.py    evalua respuestas contra checks de prompts.json y compara perfiles
   tune.py          barrido automatico de configuraciones
   chat.py          chat interactivo (streaming)
   agent.py         agente con herramientas (archivos, comandos, web)
@@ -130,6 +131,29 @@ contexto_8k         2.95        167.3        21.4      120      5500
 Cada ejecucion guarda `results/bench-<fecha>.json` (incluye perfil, `/props`, VRAM de la GPU y
 argumentos) y anade filas a `results/bench-runs.csv`. Usa `--profile work` para etiquetar la
 configuracion y `--no-warmup` para omitir el calentamiento.
+
+## Regresión de calidad
+
+`bench.py` mide rendimiento; `regression.py` evalúa si las respuestas cumplen
+criterios por caso definidos en `checks` dentro de `prompts.json`
+(`must_include_any`, `must_include_all`, `must_include_groups`,
+`must_not_include`, `regex_all`, `json_object`/`json_fields`, `min_chars` y
+`max_chars`). El servidor debe estar arrancado:
+
+```powershell
+python regression.py run --profile work --out results/regression-work.json
+# cambia de perfil/quant y repite con otro nombre
+python regression.py run --profile long --out results/regression-long.json
+python regression.py compare results/regression-work.json results/regression-long.json
+python regression.py compare base.json candidato.json --json --tolerance 0.05
+```
+
+`run` guarda cada respuesta (recortada), los checks individuales, el score y la
+latencia mediana; sale con código 1 si algún caso no cumple todos sus criterios.
+`compare` marca `regressions` cuando un caso empeorado pasa de aprobado a
+suspenso o baja de score, lista `improvements` y calcula la diferencia de
+latencia mediana; sale con código 1 si hay regresiones. El informe y la
+comparación son locales: no se envían respuestas ni rutas fuera del equipo.
 
 ## Auto-tuning
 

@@ -13,6 +13,11 @@
       "description": "Charla corta en espanol",
       "reasoning": "off",
       "max_tokens": 200,
+      "checks": {
+        "min_chars": 120,
+        "must_include_any": ["MoE", "mezcla de expertos", "mixture of experts", "mixture-of-experts"],
+        "must_include_groups": [["expert", "especializ"], ["rapid", "veloc", "eficien"]]
+      },
       "messages": [
         {
           "role": "user",
@@ -25,6 +30,10 @@
       "description": "Generacion de codigo Python",
       "reasoning": "off",
       "max_tokens": 400,
+      "checks": {
+        "min_chars": 200,
+        "regex_all": ["def\\s+merge_intervals\\s*\\(", "(?:assert\\b[\\s\\S]*){3}"]
+      },
       "messages": [
         {
           "role": "user",
@@ -37,6 +46,15 @@
       "description": "Salida JSON estructurada",
       "reasoning": "off",
       "max_tokens": 200,
+      "checks": {
+        "json_object": true,
+        "json_fields": {
+          "ciudad": "Sevilla",
+          "temperatura_c": 28,
+          "unidad": "C",
+          "lluvia": false
+        }
+      },
       "messages": [
         {
           "role": "system",
@@ -53,6 +71,10 @@
       "description": "Razonamiento con effort low",
       "reasoning": "low",
       "max_tokens": 600,
+      "checks": {
+        "min_chars": 60,
+        "must_include_groups": [["6 horas", "6 h", "seis horas", "6h"], ["720"]]
+      },
       "messages": [
         {
           "role": "user",
@@ -68,13 +90,24 @@
       "max_tokens": 120,
       "target_chars": 30000,
       "needle": "DATO CLAVE: el codigo de verificacion del expediente es TORNADO-47-XY.",
-      "question": "Cual es el codigo de verificacion que aparece marcado como DATO CLAVE en el documento? Responde solo con el codigo."
+      "question": "Cual es el codigo de verificacion que aparece marcado como DATO CLAVE en el documento? Responde solo con el codigo.",
+      "checks": {
+        "must_include_all": ["TORNADO-47-XY"]
+      }
     },
     {
       "id": "resumen",
       "description": "Resumen de texto y extraccion",
       "reasoning": "off",
       "max_tokens": 250,
+      "checks": {
+        "min_chars": 80,
+        "must_include_groups": [
+          ["catorce", "14"],
+          ["cuatro horas", "4 horas", "4 h"],
+          ["tres anos", "3 anos", "36 meses", "doce meses", "12 meses"]
+        ]
+      },
       "messages": [
         {
           "role": "user",

@@ -13,6 +13,7 @@ import agent
 import bench
 import chat
 import opencode_proxy
+import regression
 import tune
 import vision_test
 
@@ -77,6 +78,122 @@ class BenchTests(unittest.TestCase):
                                          wall=2.0, ttft=0.5)
         self.assertAlmostEqual(fallback["decode_tps"], 20 / 1.5, places=1)
         self.assertEqual(fallback["prefill_tps"], 20.0)
+
+
+class RegressionTests(unittest.TestCase):
+    def test_prompt_cases_define_checks(self) -> None:
+        cases = bench.load_cases(HERE / "prompts.json")
+        self.assertEqual(len(cases), 6)
+        for case in cases:
+            self.assertTrue(case.get("checks"), case["id"])
+
+    def test_json_and_needle_criteria(self) -> None:
+        cases = {case["id"]: case for case in bench.load_cases(HERE / "prompts.json")}
+        good = regression.evaluate_answer(
+            cases["tool_call"],
+            '{"ciudad":"sevilla","temperatura_c":28,"unidad":"c","lluvia":false}',
+        )
+        self.assertTrue(good["passed"], good)
+        self.assertEqual(good["score"], 1.0)
+        bad = regression.evaluate_answer(
+            cases["tool_call"],
+            '{"ciudad":"Sevilla","temperatura_c":30,"unidad":"C","lluvia":true}',
+        )
+        self.assertFalse(bad["passed"])
+        self.assertIn("temperatura_c", str(bad["checks"]))
+
+        needle = regression.evaluate_answer(cases["contexto_8k"], "TORNADO-47-XY")
+        self.assertTrue(needle["passed"], needle)
+        wrong = regression.evaluate_answer(cases["contexto_8k"], "No aparece en el documento.")
+        self.assertFalse(wrong["passed"])
+
+    def test_groups_regex_and_length_criteria(self) -> None:
+        cases = {case["id"]: case for case in bench.load_cases(HERE / "prompts.json")}
+        code = (
+            "def merge_intervals(intervals):\n"
+            "    return merged\n"
+            "assert merge_intervals([(1, 3), (2, 5)]) == [(1, 5)]\n"
+            "assert merge_intervals([]) == []\n"
+            "assert merge_intervals([(1, 2)]) == [(1, 2)]\n"
+            + "x" * 120
+        )
+        self.assertTrue(regression.evaluate_answer(cases["codigo"], code)["passed"])
+        reasoning = "El segundo tren tarda 6 horas en alcanzar al primero a 720 km de A. " + "cálculo " * 10
+        self.assertTrue(regression.evaluate_answer(cases["razonamiento"], reasoning)["passed"])
+        summary = (
+            "1. Plazo de cancelación sin coste: catorce días. "
+            "2. Respuesta a incidencias críticas: menos de cuatro horas. "
+            "3. Duración inicial: doce meses prorrogable hasta tres años. " + "detalle " * 10
+        )
+        self.assertTrue(regression.evaluate_answer(cases["resumen"], summary)["passed"])
+        self.assertFalse(regression.evaluate_answer(cases["chat_es"], "MoE")["passed"])
+
+    def test_run_suite_and_report_without_network(self) -> None:
+        cases = [case for case in bench.load_cases(HERE / "prompts.json") if case["id"] == "contexto_8k"]
+
+        def fake_chat(base, payload, timeout=900):
+            self.assertEqual(base, "http://127.0.0.1:8080")
+            return {"choices": [{"message": {"content": "TORNADO-47-XY"}}]}, 1.25
+
+        results = regression.run_suite(
+            cases, "http://127.0.0.1:8080", "qwen4", runs=2,
+            runner=fake_chat, progress=lambda _message: None,
+        )
+        self.assertTrue(results["contexto_8k"]["passed"])
+        self.assertEqual(results["contexto_8k"]["latency_s_median"], 1.25)
+        self.assertEqual(len(results["contexto_8k"]["runs"]), 2)
+        report = regression.build_report(
+            results, base_url="http://127.0.0.1:8080", model="qwen4", profile="work", runs=2
+        )
+        self.assertEqual(report["summary"], {"cases": 1, "passed": 1, "failed": 0, "score": 1.0})
+
+    def test_compare_reports_detects_regressions_and_improvements(self) -> None:
+        baseline = {
+            "profile": "work",
+            "results": {
+                "a": {"passed": True, "score": 1.0, "latency_s_median": 2.0},
+                "b": {"passed": False, "score": 0.5, "latency_s_median": 3.0},
+                "c": {"passed": True, "score": 1.0, "latency_s_median": 1.0},
+            },
+        }
+        candidate = {
+            "profile": "long",
+            "results": {
+                "a": {"passed": False, "score": 0.5, "latency_s_median": 2.5},
+                "b": {"passed": True, "score": 1.0, "latency_s_median": 3.5},
+                "c": {"passed": True, "score": 1.0, "latency_s_median": 1.5},
+            },
+        }
+        comparison = regression.compare_reports(baseline, candidate)
+        self.assertEqual(comparison["verdict"], "regression")
+        self.assertFalse(comparison["ok"])
+        self.assertEqual([item["case"] for item in comparison["regressions"]], ["a"])
+        self.assertEqual([item["case"] for item in comparison["improvements"]], ["b"])
+        self.assertEqual(comparison["latency_delta_median_s"], 0.5)
+        self.assertIn("c", comparison["unchanged"])
+
+        same = regression.compare_reports(baseline, baseline)
+        self.assertEqual(same["verdict"], "ok")
+        self.assertTrue(same["ok"])
+        self.assertEqual(same["latency_delta_median_s"], 0.0)
+
+    def test_compare_cli_writes_json_and_returns_status(self) -> None:
+        base = {"profile": "work", "results": {"a": {"passed": True, "score": 1.0}}}
+        cand = {"profile": "work", "results": {"a": {"passed": True, "score": 1.0}}}
+        bad = {"profile": "long", "results": {"a": {"passed": False, "score": 0.0}}}
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            paths = []
+            for name, payload in (("base.json", base), ("cand.json", cand), ("bad.json", bad)):
+                path = root / name
+                path.write_text(json.dumps(payload), encoding="utf-8")
+                paths.append(path)
+            with patch("builtins.print") as printed:
+                self.assertEqual(regression.main(["compare", str(paths[0]), str(paths[1]), "--json"]), 0)
+                output = json.loads(printed.call_args.args[0])
+            self.assertTrue(output["ok"])
+            with patch("builtins.print"):
+                self.assertEqual(regression.main(["compare", str(paths[0]), str(paths[2])]), 1)
 
 
 class AgentToolsTests(unittest.TestCase):

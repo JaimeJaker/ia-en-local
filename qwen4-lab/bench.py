@@ -237,6 +237,7 @@ def expand_case(case: dict, needle_tokens: int = 0) -> dict:
         "reasoning": case.get("reasoning", "off"),
         "max_tokens": case.get("max_tokens", 120),
         "params": case.get("params", {}),
+        "checks": case.get("checks", {}),
         "chars": len(doc),
         "messages": [
             {"role": "user", "content": doc + "\n\nPregunta: " + question}
