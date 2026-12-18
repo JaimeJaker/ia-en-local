@@ -54,6 +54,21 @@ python .\estudio_local.py init --type manga --source "F:\proyectos\capitulo" --o
 
 Tipos disponibles: `manga`, `video`, `voice` y `analysis`.
 
+Para ejecutar el pipeline por etapas sin repetir trabajo ya terminado:
+
+```powershell
+python .\estudio_local.py run "F:\proyectos\capitulo" --type manga --source "F:\proyectos\capitulo"
+python .\estudio_local.py run "F:\proyectos\capitulo" --dry-run
+```
+
+`run` salta los pasos `done` con artefactos vigentes, repite los que faltan o
+cambiaron y registra los artefactos del plan; `--plan plan.json` permite un plan
+propio y `--force`/`--keep-going` controlan repetición y fallos. Antes de
+arrancar o cambiar de modelo, `status-runtime` muestra puertos, procesos, GPU y
+recomendación; los lanzadores de Qwen y voz ya llaman a `guard_model.ps1`
+(`estudio_local.py guard qwen|tts|whisper`), que bloquea el arranque si el
+modelo contrario está activo o la reserva GPU pertenece a otro consumidor.
+
 ## Fase 1: guion y planificación
 
 1. Ejecuta `Cargar Qwen4.bat`.
@@ -79,7 +94,9 @@ No uses rutas recursivas como sustituto de la ruta explícita.
 ## Fase 2: sintetizar la voz
 
 1. Cierra la consola de `Cargar Qwen4.bat`.
-2. Comprueba que el puerto 8082/8080 y el modelo ya se hayan liberado.
+2. Comprueba con `python .\estudio_local.py status-runtime` que los puertos
+   8082/8080 y el modelo ya se hayan liberado; `GeneradorDeVoz.bat` aplica
+   igualmente la guarda y no arranca si Qwen sigue activo.
 3. Ejecuta `voz-tts\GeneradorDeVoz.bat`.
 4. Abre `http://127.0.0.1:7860`.
 5. Elige voz y perfil.

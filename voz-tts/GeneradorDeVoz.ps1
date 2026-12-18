@@ -43,6 +43,8 @@ if ($Foreground) {
         throw "No encuentro la aplicación: $AppPath"
     }
 
+    & (Join-Path (Split-Path -Parent $PSScriptRoot) 'guard_model.ps1') -Target 'tts' -Python $PythonExe
+
     $StopScript = Join-Path $ProjectDir 'iniciar_voz.ps1'
     $PowerShellExe = (Get-Process -Id $PID).Path
     $StopArguments = '-NoProfile -ExecutionPolicy Bypass -File "' + $StopScript + '" -Stop'

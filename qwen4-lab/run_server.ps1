@@ -75,6 +75,18 @@ if (-not (Test-Path $Server)) {
   throw "No existe llama-server: $Server"
 }
 
+$guardPython = $null
+try {
+  $guardPython = (Get-Command python.exe -ErrorAction Stop | Select-Object -First 1).Source
+} catch {
+  $guardPython = $null
+}
+if ($guardPython) {
+  & (Join-Path (Split-Path -Parent $PSScriptRoot) 'guard_model.ps1') -Target 'qwen' -Python $guardPython
+} else {
+  Write-Warning "No encuentro python.exe para comprobar que Chatterbox no este activo antes de iniciar Qwen."
+}
+
 if ($ModelPath -ne "") {
   if (-not (Test-Path -LiteralPath $ModelPath -PathType Leaf)) {
     throw "No existe el modelo: $ModelPath"

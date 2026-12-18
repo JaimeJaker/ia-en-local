@@ -16,6 +16,7 @@ from unittest.mock import patch
 import compartido.coordinator as coordinator
 import compartido.media as media
 import compartido.ocr as ocr
+import compartido.pipeline as pipeline
 import compartido.qa as qa
 from compartido.workflow import (
     add_artifact,
@@ -26,7 +27,13 @@ from compartido.workflow import (
     validate_manifest,
     validate_timeline,
 )
-from estudio_local import command_init
+from estudio_local import (
+    build_parser,
+    command_guard,
+    command_init,
+    command_run,
+    command_status_runtime,
+)
 
 
 class SharedUtilitiesTests(unittest.TestCase):
@@ -520,6 +527,338 @@ class SharedUtilitiesTests(unittest.TestCase):
         with patch.dict(os.environ, {"TESSERACT_CMD": str(Path(tempfile.gettempdir()) / "missing-tesseract.exe")}):
             with self.assertRaisesRegex(RuntimeError, "TESSERACT_CMD"):
                 ocr.find_tesseract()
+
+
+
+def _processes(**statuses):
+    result = {
+        "qwen": {"status": "inactive", "processes": []},
+        "whisper": {"status": "inactive", "processes": []},
+        "tts": {"status": "inactive", "processes": []},
+    }
+    for name, value in statuses.items():
+        if isinstance(value, str):
+            result[name] = {"status": value, "processes": []}
+        else:
+            result[name] = value
+    return result
+
+
+class PipelineTests(unittest.TestCase):
+    def test_pipeline_runs_skips_reruns_on_change_and_force(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary) / "project"
+            root.mkdir()
+            manifest = create_manifest("analysis", "source.txt")
+            save_manifest(root / "proyecto.local.json", manifest)
+            calls = []
+
+            def runner(command, cwd):
+                calls.append((command, cwd))
+                (root / "out.txt").write_text(f"ok {len(calls)}", encoding="utf-8")
+                return SimpleNamespace(returncode=0)
+
+            steps = [{
+                "name": "build",
+                "command": ["{python}", "-c", "x", "{project}", "{source}"],
+                "artifacts": ["out.txt"],
+            }]
+            messages = []
+            report = pipeline.run_pipeline(
+                root, steps, runner=runner, output=messages.append
+            )
+            self.assertEqual(report["status"], "completed")
+            self.assertEqual(report["steps"][0]["action"], "run")
+            self.assertEqual(len(calls), 1)
+            self.assertEqual(calls[0][0][3], str(root.resolve()))
+            self.assertEqual(calls[0][0][4], str((root / "source.txt").resolve()))
+            self.assertTrue(any("ejecutando" in message for message in messages))
+
+            report = pipeline.run_pipeline(
+                root,
+                steps,
+                runner=lambda command, cwd: self.fail("no debe ejecutarse"),
+                output=lambda message: None,
+            )
+            self.assertEqual(report["steps"][0]["action"], "skip")
+            self.assertEqual(report["status"], "completed")
+
+            (root / "out.txt").write_text("cambio de contenido", encoding="utf-8")
+            report = pipeline.run_pipeline(
+                root, steps, runner=runner, output=lambda message: None
+            )
+            self.assertEqual(report["steps"][0]["action"], "run")
+            self.assertEqual(len(calls), 2)
+
+            report = pipeline.run_pipeline(
+                root, steps, force=True, runner=runner, output=lambda message: None
+            )
+            self.assertEqual(report["steps"][0]["action"], "run")
+            self.assertEqual(len(calls), 3)
+            manifest = json.loads((root / "proyecto.local.json").read_text(encoding="utf-8"))
+            self.assertEqual(manifest["stages"]["build"]["status"], "done")
+            self.assertIn("build:out.txt", manifest["artifacts"])
+            self.assertEqual(manifest["artifacts"]["build:out.txt"]["path"], "out.txt")
+
+    def test_pipeline_dry_run_failure_and_recovery(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            manifest = create_manifest("analysis", "source.txt")
+            save_manifest(root / "proyecto.local.json", manifest)
+            steps = [
+                {"name": "first", "command": ["{python}", "one"]},
+                {"name": "second", "command": ["{python}", "two"]},
+            ]
+            report = pipeline.run_pipeline(
+                root, steps, dry_run=True, output=lambda message: None
+            )
+            self.assertEqual(report["status"], "dry_run")
+            self.assertEqual([step["action"] for step in report["steps"]], ["run", "run"])
+
+            codes = iter([1, 0])
+
+            def runner(command, cwd):
+                return SimpleNamespace(returncode=next(codes))
+
+            report = pipeline.run_pipeline(
+                root, steps, keep_going=True, runner=runner,
+                output=lambda message: None,
+            )
+            self.assertEqual(report["status"], "failed")
+            self.assertEqual(report["steps"][0]["status"], "failed")
+            self.assertEqual(report["steps"][1]["status"], "done")
+
+            report = pipeline.run_pipeline(
+                root,
+                steps,
+                runner=lambda command, cwd: SimpleNamespace(returncode=0),
+                output=lambda message: None,
+            )
+            self.assertEqual(report["status"], "completed")
+            self.assertEqual(
+                [step["action"] for step in report["steps"]], ["run", "skip"]
+            )
+
+            (root / "required.txt").write_text("", encoding="utf-8")
+            bad_step = [{
+                "name": "blocked",
+                "command": ["{python}", "x"],
+                "requires": "tts",
+                "artifacts": [{"path": "missing.txt"}],
+            }]
+            report = pipeline.run_pipeline(
+                root,
+                bad_step,
+                runner=lambda command, cwd: SimpleNamespace(returncode=0),
+                output=lambda message: None,
+                process_checker=lambda: _processes(
+                    qwen={"status": "active", "processes": [{"name": "llama-server.exe"}]}
+                ),
+                resource_checker=lambda: {"status": "available"},
+            )
+            self.assertEqual(report["status"], "failed")
+            self.assertEqual(report["steps"][0]["action"], "blocked")
+
+            report = pipeline.run_pipeline(
+                root,
+                bad_step,
+                runner=lambda command, cwd: SimpleNamespace(returncode=0),
+                output=lambda message: None,
+                process_checker=lambda: _processes(),
+                resource_checker=lambda: {"status": "available"},
+            )
+            self.assertEqual(report["status"], "failed")
+            self.assertIn("missing_artifacts", report["steps"][0])
+
+    def test_pipeline_rejects_invalid_plans(self):
+        with self.assertRaises(ValueError):
+            pipeline.normalize_steps("no es lista")
+        with self.assertRaises(ValueError):
+            pipeline.normalize_steps([{"name": "a", "command": []}])
+        with self.assertRaises(ValueError):
+            pipeline.normalize_steps([
+                {"name": "a", "command": ["x"]},
+                {"name": "a", "command": ["y"]},
+            ])
+        with self.assertRaises(ValueError):
+            pipeline.normalize_steps([
+                {"name": "a", "command": ["x"], "requires": "gpu"}
+            ])
+
+    def test_default_steps_for_manga_video_and_voice(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            manga = root / "manga"
+            manga.mkdir()
+            (manga / "guion.json").write_text("{}", encoding="utf-8")
+            (manga / "cortes.json").write_text("{}", encoding="utf-8")
+            steps = pipeline.default_steps(
+                "manga", manga, audio_mode="chatterbox", escala=0.5, burn=True
+            )
+            self.assertEqual([step["name"] for step in steps], [
+                "paneles", "audio", "assets", "render"
+            ])
+            self.assertEqual(steps[1]["requires"], "tts")
+            self.assertIn("--modo", steps[1]["command"])
+            self.assertIn("--burn", steps[3]["command"])
+
+            video = root / "video"
+            video.mkdir()
+            (video / "historia.json").write_text("{}", encoding="utf-8")
+            steps = pipeline.default_steps("video", video, con_render=True, salida="out.mp4")
+            self.assertEqual([step["name"] for step in steps], ["generar", "render", "qa"])
+
+            voice = root / "voice"
+            voice.mkdir()
+            (voice / "guion.json").write_text("{}", encoding="utf-8")
+            steps = pipeline.default_steps("voice", voice, voz="V", perfil="Neutral")
+            self.assertEqual([step["name"] for step in steps], ["tts"])
+            self.assertEqual(steps[0]["requires"], "tts")
+            self.assertIn("--reanudar", steps[0]["command"])
+
+    def test_command_run_creates_manifest_and_supports_plan_and_json(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary) / "nuevo"
+            plan = Path(temporary) / "plan.json"
+            plan.write_text(json.dumps({"steps": [{
+                "name": "imprimir",
+                "command": ["{python}", "-c", "print('hola')"],
+            }]}), encoding="utf-8")
+            args = argparse.Namespace(
+                path=str(root), plan=str(plan), type="analysis", source=None,
+                title="Demo", audio_mode="", escala=None, burn=False,
+                con_render=False, salida="video.mp4", voz="Voz integrada",
+                perfil="Neutral", dry_run=True, force=False, keep_going=False,
+                json=True,
+            )
+            output = io.StringIO()
+            with contextlib.redirect_stdout(output):
+                self.assertEqual(command_run(args), 0)
+            report = json.loads(output.getvalue())
+            self.assertEqual(report["status"], "dry_run")
+            self.assertTrue((root / "proyecto.local.json").is_file())
+
+
+class RuntimeSafetyTests(unittest.TestCase):
+    def test_model_switch_blocks_opposite_active_model(self):
+        qwen = coordinator.model_switch_check(
+            "qwen",
+            processes=_processes(
+                tts={
+                    "status": "active",
+                    "processes": [{"name": "python.exe", "command_line": "app.py"}],
+                }
+            ),
+            resources={"status": "available"},
+        )
+        self.assertFalse(qwen["allowed"])
+        self.assertIn("tts", qwen["blockers"][0])
+        tts = coordinator.model_switch_check(
+            "tts",
+            processes=_processes(qwen={
+                "status": "active",
+                "processes": [{"name": "llama-server.exe", "command_line": "x"}],
+            }),
+            resources={"status": "available"},
+        )
+        self.assertFalse(tts["allowed"])
+        self.assertIn("qwen", tts["blockers"][0])
+
+    def test_model_switch_warns_on_unknown_but_allows(self):
+        result = coordinator.model_switch_check(
+            "qwen",
+            processes=_processes(tts={"status": "unknown", "reason": "dudoso"}),
+            resources={"status": "available"},
+        )
+        self.assertTrue(result["allowed"])
+        self.assertTrue(result["warnings"])
+
+    def test_model_switch_respects_gpu_lease_owner(self):
+        leased = {"status": "busy", "owner": "voz-tts-chatterbox", "pid": 1}
+        self.assertFalse(coordinator.model_switch_check(
+            "qwen", processes=_processes(), resources=leased
+        )["allowed"])
+        self.assertTrue(coordinator.model_switch_check(
+            "tts", processes=_processes(), resources=leased
+        )["allowed"])
+        qwen_lease = {"status": "busy", "owner": "qwen-llama-server", "pid": 2}
+        self.assertTrue(coordinator.model_switch_check(
+            "qwen", processes=_processes(), resources=qwen_lease
+        )["allowed"])
+        self.assertFalse(coordinator.model_switch_check(
+            "tts", processes=_processes(), resources=qwen_lease
+        )["allowed"])
+
+    def test_runtime_status_reports_ports_and_conflicts(self):
+        with (
+            patch.object(coordinator, "_port_open", side_effect=lambda port: port == 8080),
+            patch.object(coordinator, "process_status", return_value=_processes(
+                qwen="active", tts="active"
+            )),
+            patch.object(coordinator, "resource_status", return_value={"status": "available"}),
+            patch.object(coordinator, "nvidia_status", return_value={"available": False}),
+        ):
+            status = coordinator.runtime_status()
+        self.assertTrue(status["ports"]["llama_server"]["listening"])
+        self.assertFalse(status["ports"]["proxy"]["listening"])
+        self.assertEqual(status["safety"]["conflict"], "conflict")
+        self.assertFalse(status["safety"]["can_start_qwen"])
+        self.assertFalse(status["safety"]["can_start_tts"])
+        self.assertIn("Conflicto", status["recommendation"])
+
+        with (
+            patch.object(coordinator, "_port_open", return_value=False),
+            patch.object(coordinator, "process_status", return_value=_processes(qwen="active")),
+            patch.object(coordinator, "resource_status", return_value={"status": "available"}),
+            patch.object(coordinator, "nvidia_status", return_value={"available": False}),
+        ):
+            status = coordinator.runtime_status()
+        self.assertEqual(status["safety"]["conflict"], "none")
+        self.assertTrue(status["safety"]["can_start_qwen"])
+        self.assertFalse(status["safety"]["can_start_tts"])
+
+    def test_cli_guard_and_status_runtime(self):
+        blocked = {
+            "target": "qwen",
+            "allowed": False,
+            "blockers": ["tts activo"],
+            "warnings": [],
+        }
+        output = io.StringIO()
+        with (
+            patch("estudio_local.model_switch_check", return_value=blocked),
+            contextlib.redirect_stdout(output),
+        ):
+            self.assertEqual(command_guard(argparse.Namespace(target="qwen")), 2)
+        self.assertEqual(json.loads(output.getvalue())["blockers"], ["tts activo"])
+
+        report = {"ports": {}, "safety": {"conflict": "none"}}
+        output = io.StringIO()
+        with (
+            patch("estudio_local.runtime_status", return_value=report),
+            contextlib.redirect_stdout(output),
+        ):
+            self.assertEqual(command_status_runtime(argparse.Namespace()), 0)
+        self.assertEqual(json.loads(output.getvalue())["safety"]["conflict"], "none")
+
+        parser = build_parser()
+        parsed = parser.parse_args(["run", "demo", "--plan", "plan.json", "--dry-run"])
+        self.assertEqual(parsed.func, command_run)
+        self.assertTrue(parsed.dry_run)
+
+    def test_model_launchers_invoke_safety_guard(self):
+        repo = Path(__file__).resolve().parent
+        expected = {
+            "qwen4-lab/start_qwen_console.ps1": "-Target 'qwen'",
+            "qwen4-lab/open_opencode_auto.ps1": '-Target "qwen"',
+            "qwen4-lab/run_server.ps1": "-Target 'qwen'",
+            "voz-tts/iniciar_voz.ps1": "-Target 'tts'",
+            "voz-tts/GeneradorDeVoz.ps1": "-Target 'tts'",
+        }
+        for name, expected_call in expected.items():
+            content = (repo / name).read_text(encoding="utf-8")
+            self.assertIn("guard_model.ps1", content, name)
+            self.assertIn(expected_call, content, name)
 
 
 if __name__ == "__main__":

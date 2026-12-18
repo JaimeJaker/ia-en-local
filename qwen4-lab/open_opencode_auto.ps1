@@ -29,6 +29,8 @@ if (-not (Test-Path $proxyScript)) {
   throw "No se encuentra el proxy: $proxyScript"
 }
 
+& (Join-Path $root "guard_model.ps1") -Target "qwen" -Python $Python
+
 # Evita arrancar un segundo proxy sobre el mismo puerto con un error confuso.
 $existingProxy = $false
 try {

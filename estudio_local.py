@@ -12,8 +12,9 @@ ROOT = Path(__file__).resolve().parent
 if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 
-from compartido.coordinator import diagnose
+from compartido.coordinator import diagnose, model_switch_check, runtime_status
 from compartido.ocr import ocr_image
+from compartido.pipeline import default_steps, load_plan, run_pipeline
 from compartido.qa import (
     DEFAULT_BLACK_MIN,
     DEFAULT_FREEZE_MIN,
@@ -65,7 +66,9 @@ def command_init(args: argparse.Namespace) -> int:
 
 def _manifest_path(value: str | Path) -> Path:
     route = Path(value).expanduser()
-    if route.is_dir():
+    if route.exists() and route.is_dir():
+        route = route / MANIFEST_NAME
+    elif not route.exists() and route.suffix.lower() != ".json":
         route = route / MANIFEST_NAME
     return route.resolve()
 
@@ -194,6 +197,86 @@ def command_ocr(args: argparse.Namespace) -> int:
     return 0
 
 
+
+def command_run(args: argparse.Namespace) -> int:
+    route = _manifest_path(args.path)
+    if not route.is_file():
+        if not args.type:
+            raise RuntimeError(
+                f"No existe el manifiesto {route}. Crea uno con 'init' o indica --type."
+            )
+        project_dir = route.parent
+        source = Path(args.source).expanduser() if args.source else project_dir
+        source = source.resolve()
+        manifest = create_manifest(
+            args.type,
+            str(source),
+            title=args.title or "",
+            output_dir=str(project_dir),
+        )
+        manifest["provenance"] = {
+            "tool": "estudio_local.py run",
+            "python": platform.python_version(),
+        }
+        if source.exists():
+            add_artifact(manifest, "source", source, kind="source")
+        save_manifest(route, manifest)
+    else:
+        manifest = load_manifest(route)
+
+    if args.plan:
+        steps = load_plan(args.plan)
+    else:
+        steps = default_steps(
+            manifest["type"],
+            route.parent,
+            source=manifest.get("source", ""),
+            audio_mode=args.audio_mode,
+            escala=args.escala,
+            burn=args.burn,
+            con_render=args.con_render,
+            salida=args.salida,
+            voz=args.voz,
+            perfil=args.perfil,
+        )
+    if not steps:
+        raise ValueError(
+            "No hay pasos aplicables para este proyecto. Revisa sus archivos de entrada o usa --plan."
+        )
+
+    logs: list[str] = []
+
+    def emit(message: str) -> None:
+        logs.append(message)
+        if not args.json:
+            print(message)
+
+    report = run_pipeline(
+        route,
+        steps,
+        dry_run=args.dry_run,
+        force=args.force,
+        keep_going=args.keep_going,
+        output=emit,
+    )
+    if args.json:
+        report["logs"] = logs
+        print(json.dumps(report, ensure_ascii=False, indent=2))
+    return 0 if report["status"] in {"completed", "dry_run"} else 1
+
+
+def command_status_runtime(args: argparse.Namespace) -> int:
+    status = runtime_status()
+    print(json.dumps(status, ensure_ascii=False, indent=2))
+    return 0
+
+
+def command_guard(args: argparse.Namespace) -> int:
+    result = model_switch_check(args.target)
+    print(json.dumps(result, ensure_ascii=False, indent=2))
+    return 0 if result["allowed"] else 2
+
+
 def _add_quality_args(parser: argparse.ArgumentParser) -> None:
     parser.add_argument(
         "--deep",
@@ -261,6 +344,40 @@ def build_parser() -> argparse.ArgumentParser:
     project_qa.add_argument("--no-audio", action="store_true")
     _add_quality_args(project_qa)
     project_qa.set_defaults(func=command_qa_project)
+    run = sub.add_parser(
+        "run", help="Ejecutar el pipeline del proyecto con reanudacion por etapas"
+    )
+    run.add_argument("path", help="Manifiesto o carpeta del proyecto")
+    run.add_argument("--plan", help="Plan JSON de pasos (sustituye al plan por defecto)")
+    run.add_argument("--type", choices=["manga", "video", "voice", "analysis"],
+                     help="Crear el manifiesto si no existe")
+    run.add_argument("--source", help="Fuente para el manifiesto creado")
+    run.add_argument("--title", default="")
+    run.add_argument("--audio-mode", default="",
+                     choices=["", "auto", "lineas", "narracion", "chatterbox"])
+    run.add_argument("--escala", type=float, default=None)
+    run.add_argument("--burn", action="store_true")
+    run.add_argument("--con-render", action="store_true")
+    run.add_argument("--salida", default="video.mp4")
+    run.add_argument("--voz", default="Voz integrada")
+    run.add_argument("--perfil", default="Neutral")
+    run.add_argument("--dry-run", action="store_true")
+    run.add_argument("--force", action="store_true")
+    run.add_argument("--keep-going", action="store_true")
+    run.add_argument("--json", action="store_true", help="Salida JSON con los registros")
+    run.set_defaults(func=command_run)
+
+    runtime = sub.add_parser(
+        "status-runtime", help="Puertos, procesos, VRAM y seguridad de cambio de modelo"
+    )
+    runtime.set_defaults(func=command_status_runtime)
+
+    guard = sub.add_parser(
+        "guard", help="Devuelve 0 si es seguro arrancar el modelo indicado; 2 si est? bloqueado"
+    )
+    guard.add_argument("target", choices=["qwen", "tts", "whisper"])
+    guard.set_defaults(func=command_guard)
+
     ocr = sub.add_parser("ocr", help="OCR local opcional de una imagen")
     ocr.add_argument("image")
     ocr.add_argument("--language", default="spa")

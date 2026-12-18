@@ -36,7 +36,25 @@ python .\estudio_local.py ocr "F:\proyecto-manga\hojas\panel_001.png" --language
 # QA profundo opcional con FFmpeg (pantallas negras, congelamientos, silencios y volumen)
 python .\estudio_local.py qa "F:\proyecto-manga\build\final\video.mp4" --width 1920 --height 1080 --fps 30 --deep
 python .\estudio_local.py qa-project "F:\proyecto-manga" --width 1920 --height 1080 --fps 30 --deep
+
+# Pipeline reanudable por etapas (crea el manifiesto si no existe)
+python .\estudio_local.py run "F:\proyecto-manga" --type manga --source "F:\proyecto-manga" --audio-mode chatterbox --escala 0.5
+python .\estudio_local.py run "F:\proyecto-manga" --dry-run
+python .\estudio_local.py run "F:\proyecto-manga" --plan "F:\proyecto-manga\plan.local.json" --json
+
+# Estado de puertos/procesos/GPU y guarda de cambio de modelo
+python .\estudio_local.py status-runtime
+python .\estudio_local.py guard qwen
 ```
+
+`run` omite los pasos `done` cuyos artefactos siguen vigentes, repite los que
+faltan o cambiaron, registra los artefactos declarados en el plan y admite
+`--force` (repetir todo) y `--keep-going` (seguir con los pasos independientes
+tras un fallo). Sin `--plan` usa los pasos por defecto del tipo de proyecto.
+`status-runtime` informa de puertos locales (8080/8082/7860/7861), procesos,
+lease de GPU, `nvidia-smi` y una recomendación; `guard qwen|tts|whisper` sale
+con código 0 si es seguro arrancar y 2 si otro modelo o reserva lo bloquea.
+`guard_model.ps1` es el envoltorio que usan los lanzadores.
 
 Con `--deep` se ejecutan `blackdetect`, `freezedetect`, `silencedetect` y
 `ebur128`: las pantallas negras y los congelamientos que superen los umbrales
@@ -98,13 +116,18 @@ El proveedor `local` de OpenCode está definido en la configuración global de u
 El proxy puede iniciar Qwen al recibir la primera petición y apagarlo por inactividad. Que Qwen esté dormido entre usos puede ser normal.
 
 Qwen gestionado por el proxy, Chatterbox en CUDA y Whisper configurado en CUDA
-comparten una reserva cooperativa de GPU. Si otro de estos procesos mantiene la
-reserva, Chatterbox cambia a CPU y las solicitudes nuevas de Qwen/Whisper
-informan que la GPU está ocupada. El estado se guarda bajo
+comparten una reserva cooperativa de GPU. El estado se guarda bajo
 `%LOCALAPPDATA%\IA-local\resources`; `IA_RESOURCE_STATE_DIR` permite cambiar
 esa carpeta cuando los procesos deban compartir otra ubicación. Los backends
 Qwen externos, iniciados fuera del proxy, no pueden reservarse ni descargarse
-automáticamente.
+automáticamente. Además, los lanzadores (`Cargar Qwen4.bat`, `run_server.ps1`,
+`open_opencode_auto.ps1`, `GeneradorDeVoz.bat`, `iniciar_voz.ps1`) llaman a
+`guard_model.ps1` antes de arrancar: si el modelo contrario está `active` o la
+reserva GPU pertenece a otro consumidor, bloquean el arranque; un estado
+`unknown` solo genera aviso. No se deben ejecutar Qwen y Chatterbox a la vez
+(riesgo de consumo alto de CPU y temperatura). Si dos procesos ya lanzados
+comparten la reserva, Chatterbox sigue cambiando a CPU y Qwen/Whisper informan
+de que la GPU está ocupada.
 
 ## Qué puede hacer todo el proyecto
 

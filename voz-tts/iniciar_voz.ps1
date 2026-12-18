@@ -227,6 +227,8 @@ if ($managed) {
     }
 }
 
+& (Join-Path (Split-Path -Parent $PSScriptRoot) 'guard_model.ps1') -Target 'tts' -Python $PythonExe
+
 $stamp = Get-Date -Format 'yyyyMMdd_HHmmss'
 $stdoutLog = Join-Path $CacheDir "voz-tts-$stamp.stdout.log"
 $stderrLog = Join-Path $CacheDir "voz-tts-$stamp.stderr.log"

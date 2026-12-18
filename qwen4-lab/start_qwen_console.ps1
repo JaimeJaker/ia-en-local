@@ -10,6 +10,8 @@ $python = $pythonCommand.Source
 $proxyPort = 8082
 $backendPort = 8080
 
+& (Join-Path (Split-Path -Parent $PSScriptRoot) 'guard_model.ps1') -Target 'qwen' -Python $python
+
 foreach ($port in @($proxyPort, $backendPort)) {
   $listener = Get-NetTCPConnection -LocalPort $port -State Listen -ErrorAction SilentlyContinue |
     Select-Object -First 1

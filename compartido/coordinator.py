@@ -6,6 +6,7 @@ import csv
 import json
 import os
 import shutil
+import socket
 import subprocess
 import tempfile
 import time
@@ -348,6 +349,149 @@ def process_status() -> dict[str, dict[str, Any]]:
         else:
             status[model] = {"status": "inactive", "processes": []}
     return status
+
+
+DEFAULT_RUNTIME_PORTS = {
+    "llama_server": 8080,
+    "proxy": 8082,
+    "voz": 7860,
+    "voz_preview": 7861,
+}
+
+_LEASE_SIDES = {
+    "qwen": ("qwen-llama", "llama-server", "qwen"),
+    "tts": ("voz-tts", "chatterbox", "tts"),
+    "whisper": ("video-vision-whisper", "whisper"),
+}
+
+
+def _lease_owner_side(owner: str) -> str | None:
+    text = (owner or "").strip().lower()
+    for side, markers in _LEASE_SIDES.items():
+        if any(marker in text for marker in markers):
+            return side
+    return None
+
+
+def model_switch_check(
+    target: str,
+    *,
+    processes: dict[str, Any] | None = None,
+    resources: dict[str, Any] | None = None,
+) -> dict[str, Any]:
+    """Comprueba si es seguro arrancar un modelo local concreto.
+
+    Politica: Qwen y Chatterbox no pueden ejecutarse a la vez. Se bloquea el
+    arranque cuando el modelo contrario figura como ``active`` o cuando la
+    reserva GPU pertenece a otro consumidor. Un estado ``unknown`` solo genera
+    un aviso para no impedir el trabajo por procesos Python ajenos.
+    """
+    if target not in {"qwen", "tts", "whisper"}:
+        raise ValueError("target debe ser qwen, tts o whisper.")
+    opposite = {"qwen": "tts", "tts": "qwen", "whisper": None}[target]
+    runtime = processes if processes is not None else process_status()
+    lease = resources if resources is not None else resource_status()
+    blockers: list[str] = []
+    warnings: list[str] = []
+
+    if opposite:
+        state = runtime.get(opposite, {})
+        status = state.get("status")
+        if status == "active":
+            names = ", ".join(
+                dict.fromkeys(
+                    item.get("name", "") for item in state.get("processes", [])
+                    if item.get("name")
+                )
+            )
+            detail = f" ({names})" if names else ""
+            blockers.append(f"{opposite} esta activo{detail}; cierralo antes de arrancar {target}.")
+        elif status == "unknown":
+            warnings.append(
+                f"No se pudo confirmar el estado de {opposite}: "
+                + str(state.get("reason") or "proceso no identificado.")
+            )
+
+    if isinstance(lease, dict) and lease.get("status") == "busy":
+        owner = str(lease.get("owner") or "")
+        side = _lease_owner_side(owner)
+        if side != target:
+            label = owner or "otro proceso"
+            blockers.append(f"La GPU esta reservada por {label}; no se arranca {target}.")
+    elif isinstance(lease, dict) and lease.get("status") == "unknown":
+        warnings.append("El estado de la reserva GPU es desconocido.")
+
+    return {
+        "target": target,
+        "allowed": not blockers,
+        "blockers": blockers,
+        "warnings": warnings,
+        "processes": runtime,
+        "resources": lease,
+    }
+
+
+def _port_open(port: int, host: str = "127.0.0.1", timeout: float = 0.4) -> bool:
+    try:
+        with socket.create_connection((host, int(port)), timeout=timeout):
+            return True
+    except (OSError, ValueError):
+        return False
+
+
+def runtime_status(*, ports: dict[str, int] | None = None) -> dict[str, Any]:
+    """Estado de puertos, procesos, VRAM y seguridad de cambio de modelo."""
+    selected = dict(DEFAULT_RUNTIME_PORTS)
+    if ports:
+        selected.update(ports)
+    listening = {
+        name: {"port": int(port), "listening": _port_open(int(port))}
+        for name, port in selected.items()
+    }
+    processes = process_status()
+    lease = resource_status()
+    gpu = nvidia_status()
+    qwen_active = processes.get("qwen", {}).get("status") == "active"
+    tts_active = processes.get("tts", {}).get("status") == "active"
+    if qwen_active and tts_active:
+        conflict = "conflict"
+        recommendation = (
+            "Conflicto: Qwen y Chatterbox aparecen activos a la vez. "
+            "Cierra uno de los dos de inmediato para evitar carga y temperatura extremas."
+        )
+    elif qwen_active:
+        conflict = "none"
+        recommendation = (
+            "Qwen activo: no arranques voz-tts/Chatterbox. "
+            "Cierra Qwen antes de generar audio."
+        )
+    elif tts_active:
+        conflict = "none"
+        recommendation = (
+            "Chatterbox activo: no arranques Qwen. "
+            "Cierra la aplicacion de voz antes de cargar el modelo."
+        )
+    else:
+        conflict = "none"
+        recommendation = "Sin modelos de lenguaje/voz activos detectados."
+    return {
+        "ports": listening,
+        "processes": processes,
+        "resources": {"gpu": lease},
+        "gpu": gpu,
+        "safety": {
+            "conflict": conflict,
+            "qwen_active": qwen_active,
+            "tts_active": tts_active,
+            "can_start_qwen": model_switch_check(
+                "qwen", processes=processes, resources=lease
+            )["allowed"],
+            "can_start_tts": model_switch_check(
+                "tts", processes=processes, resources=lease
+            )["allowed"],
+        },
+        "recommendation": recommendation,
+    }
 
 
 def _tool_status(resolver) -> dict[str, Any]:
