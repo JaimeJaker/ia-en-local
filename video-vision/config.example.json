@@ -1,12 +1,9 @@
 {
-  "authorized_roots": [
-    "F:\\IA en local",
-    "C:\\Users\\JaimeJaker\\Videos",
-    "C:\\Videos"
-  ],
+  "authorized_roots": [],
   "ffmpeg": "",
   "ffprobe": "",
   "llama_server_url": "http://127.0.0.1:8082",
+  "llama_backend_url": "",
   "fps": 0.2,
   "resolution": 640,
   "max_frames": 8,
@@ -16,6 +13,7 @@
   "scene_threshold": 0.32,
   "cache_days": 14,
   "audio_enabled": false,
+  "audio_stream_index": 0,
   "whisper_model_path": "",
   "whisper_device": "cpu",
   "whisper_compute_type": "int8",

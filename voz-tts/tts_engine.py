@@ -7,11 +7,8 @@ from typing import Any
 def cuda_free_gib(torch_module: Any) -> tuple[float, float]:
     if not torch_module.cuda.is_available():
         return 0.0, 0.0
-    try:
-        free_bytes, total_bytes = torch_module.cuda.mem_get_info()
-        return free_bytes / 1024**3, total_bytes / 1024**3
-    except Exception:
-        return 0.0, 0.0
+    free_bytes, total_bytes = torch_module.cuda.mem_get_info()
+    return free_bytes / 1024**3, total_bytes / 1024**3
 
 
 def is_cuda_oom(exc: BaseException) -> bool:
@@ -28,13 +25,28 @@ def select_target_device(
     gpu_keep_min_gib: float,
     model_loaded_on_cuda: bool,
 ) -> tuple[str, str]:
-    if preferred_device == "cpu" or not torch_module.cuda.is_available():
+    if preferred_device == "cpu":
         return "cpu", "CPU seleccionado."
-    free_gib, total_gib = cuda_free_gib(torch_module)
+    if not torch_module.cuda.is_available():
+        return "cpu", "CUDA no está disponible; usaré CPU."
+    try:
+        free_gib, total_gib = cuda_free_gib(torch_module)
+    except Exception as exc:
+        return "cpu", f"No pude consultar la VRAM ({exc}); usaré CPU."
     if model_loaded_on_cuda:
         if free_gib >= gpu_keep_min_gib:
             return "cuda", f"GPU con {free_gib:.1f}/{total_gib:.1f} GiB libres."
-        return "cpu", f"Solo quedan {free_gib:.1f} GiB libres en GPU."
+        return "cpu", (
+            f"Quedan {free_gib:.1f} GiB libres en GPU, insuficientes para inferencia segura; "
+            "liberaré el modelo de VRAM y usaré CPU."
+        )
     if free_gib >= gpu_load_min_gib:
-        return "cuda", f"GPU con {free_gib:.1f}/{total_gib:.1f} GiB libres."
-    return "cpu", f"Solo hay {free_gib:.1f}/{total_gib:.1f} GiB libres en GPU."
+        try:
+            gpu_name = torch_module.cuda.get_device_name(0)
+        except Exception:
+            gpu_name = "GPU CUDA"
+        return "cuda", f"{gpu_name}: {free_gib:.1f}/{total_gib:.1f} GiB libres."
+    return "cpu", (
+        f"Solo hay {free_gib:.1f}/{total_gib:.1f} GiB libres en GPU "
+        f"(mínimo configurado: {gpu_load_min_gib:.1f} GiB); usaré CPU."
+    )

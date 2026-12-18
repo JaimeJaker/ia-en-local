@@ -1,0 +1,6 @@
+# Runtime Python packages for the documented Python 3.13 environment.
+manim==0.22.0
+numpy==2.2.6
+faster-whisper==1.2.1
+av==17.1.0
+imageio-ffmpeg==0.6.0

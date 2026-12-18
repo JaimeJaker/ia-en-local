@@ -40,6 +40,21 @@ class VideoPlan2Tests(unittest.TestCase):
             path.write_text(json.dumps(historia, ensure_ascii=False), encoding="utf-8")
             self.assertEqual(generar.validar_historia(str(path)), 1)
 
+    def test_new_block_emitters_produce_valid_python_and_improved_layout(self):
+        codigo_lines = "\n".join(bloques.emitir_codigo({"inicio": 0, "codigo": "  x = 1"}, 1, None))
+        grafica_lines = "\n".join(bloques.emitir_grafica({"inicio": 0, "valores": [{"etiqueta": "A", "valor": 5}]}, 1, None))
+        diagrama_lines = "\n".join(bloques.emitir_diagrama({
+            "inicio": 0,
+            "nodos": [{"id": "a", "x": 0, "y": 1}, {"id": "b", "x": 0, "y": -1}],
+            "flechas": [{"desde": "a", "hacia": "b"}],
+        }, 1, None))
+        compile(codigo_lines, "<codigo>", "exec")
+        compile(grafica_lines, "<grafica>", "exec")
+        compile(diagrama_lines, "<diagrama>", "exec")
+        self.assertIn("font='Consolas'", codigo_lines)
+        self.assertIn("(n_barras - 1) / 2.0", grafica_lines)
+        self.assertIn("abs(dx) >= abs(dy)", diagrama_lines)
+
 
 if __name__ == "__main__":
     unittest.main()

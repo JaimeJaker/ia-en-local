@@ -3,8 +3,8 @@
   // La app de escritorio y `opencode2` usan opencode.jsonc (V2).
   //
   // Uso:
-  //   $env:OPENCODE_CONFIG="F:\IA en local\opencode.v1.jsonc"
-  //   cd "F:\IA en local"; opencode
+  //   $env:OPENCODE_CONFIG=(Resolve-Path .\opencode.v1.jsonc).Path
+  //   opencode
   "$schema": "https://opencode.ai/config.json",
   "model": "local/qwen4",
   "provider": {

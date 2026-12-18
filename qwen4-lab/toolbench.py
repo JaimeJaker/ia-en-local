@@ -215,6 +215,7 @@ def main() -> None:
     ap.add_argument("--runs", type=int, default=2)
     ap.add_argument("--temp", type=float, default=0.0)
     args = ap.parse_args()
+    args.runs = max(1, args.runs)
 
     total = passed = 0
     print(f"Tool calling: {args.label}  ({args.runs} pasadas, temp {args.temp})")

@@ -9,7 +9,14 @@ import os
 import re
 import subprocess
 import sys
-import unicodedata
+import tempfile
+from pathlib import Path
+
+ROOT_MONOREPO = Path(__file__).resolve().parents[2]
+if str(ROOT_MONOREPO) not in sys.path:
+    sys.path.insert(0, str(ROOT_MONOREPO))
+
+from compartido.alineacion import normalizar
 
 try:
     sys.stdout.reconfigure(encoding="utf-8")
@@ -45,6 +52,13 @@ DEFAULTS = {
     "voz_chatterbox": "",
     "perfil_voz": "Neutral",
     "usar_director": False,
+    "direccion_lectura": "rtl",
+    "whisper_model_path": "",
+    "whisper_device": "cpu",
+    "whisper_compute_type": "int8",
+    "whisper_cpu_threads": 4,
+    "chatterbox_python": "",
+    "chatterbox_batch_script": "",
 }
 
 
@@ -58,6 +72,8 @@ def cargar_proyecto(ruta=None):
             f"nuevo_proyecto.py o pasa --proyecto RUTA.")
     with open(archivo, encoding="utf-8") as f:
         cfg = json.load(f)
+    if not isinstance(cfg, dict):
+        raise SystemExit(f"{archivo} debe contener un objeto JSON.")
     for k, v in DEFAULTS.items():
         cfg.setdefault(k, v)
     cfg["_raiz"] = raiz
@@ -99,8 +115,21 @@ def cargar_json(ruta):
 
 
 def guardar_json(ruta, obj):
-    with open(ruta, "w", encoding="utf-8") as f:
-        json.dump(obj, f, indent=2, ensure_ascii=False)
+    destino = os.path.abspath(ruta)
+    os.makedirs(os.path.dirname(destino), exist_ok=True)
+    temporal = None
+    try:
+        with tempfile.NamedTemporaryFile(
+            mode="w", encoding="utf-8", dir=os.path.dirname(destino),
+            prefix=os.path.basename(destino) + ".", suffix=".tmp", delete=False,
+        ) as f:
+            temporal = f.name
+            json.dump(obj, f, indent=2, ensure_ascii=False)
+            f.write("\n")
+        os.replace(temporal, destino)
+    finally:
+        if temporal and os.path.exists(temporal):
+            os.remove(temporal)
 
 
 def natural_key(s):
@@ -125,15 +154,15 @@ def ffmpeg():
     return ruta
 
 
-def correr_ffmpeg(args, desc):
-    r = subprocess.run([ffmpeg(), "-y", "-v", "error"] + args,
-                       capture_output=True, text=True)
+def correr_ffmpeg(args, desc, timeout=3600):
+    try:
+        r = subprocess.run([ffmpeg(), "-y", "-v", "error"] + args,
+                           capture_output=True, text=True, timeout=timeout,
+                           check=False, shell=False)
+    except subprocess.TimeoutExpired as exc:
+        raise SystemExit(f"FFmpeg excedió {timeout}s durante {desc}.") from exc
     if r.returncode != 0:
         raise SystemExit(f"FALLO {desc}:\n{r.stderr[-1600:]}")
 
 
-def normalizar(texto):
-    """Minúsculas, sin acentos, solo letras/números, para alinear audio."""
-    t = unicodedata.normalize("NFKD", str(texto).lower())
-    t = "".join(c for c in t if not unicodedata.combining(c))
-    return re.findall(r"[a-z0-9]+", t)
+# normalizar() importada desde compartido.alineacion.

@@ -120,8 +120,12 @@ def main():
                 print("(no existe: %s)" % exc)
             continue
 
+        image_path = pending_image
         if pending_image:
             content = [{"type": "text", "text": line}, image_part(pending_image)]
+            # La imagen se adjunta solo al mensaje actual; si no se limpia,
+            # viajaria otra vez en cada turno y engordaria el contexto.
+            pending_image = None
         else:
             content = line
         history.append({"role": "user", "content": content})
@@ -185,6 +189,8 @@ def main():
         except Exception as exc:
             print("\n[error] %s" % exc)
             history.pop()
+            # Si fallo el envio, conserva la imagen para el siguiente intento.
+            pending_image = image_path
             continue
 
         print()

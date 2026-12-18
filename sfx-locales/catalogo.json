@@ -1,0 +1,699 @@
+{
+  "version": 2,
+  "frecuencia_hz": 48000,
+  "canales": 1,
+  "bits": 16,
+  "nota": "Biblioteca local de SFX en 48 kHz mono 16 bits. Sinteticos (generar_sfx.py, CC0), packs Kenney via soundcn (CC0 1.0) y demos de remotion.media (sin licencia explicita).",
+  "efectos": [
+    {
+      "archivo": "click.wav",
+      "duracion_s": 0.045,
+      "uso": "Clic seco de interfaz o confirmacion",
+      "volumen_sugerido": 0.25,
+      "categoria": "sintetico",
+      "origen": "sintetico",
+      "licencia": "CC0 1.0",
+      "fuente": "generar_sfx.py (local)"
+    },
+    {
+      "archivo": "beep.wav",
+      "duracion_s": 0.12,
+      "uso": "Aviso corto tipo sistema",
+      "volumen_sugerido": 0.2,
+      "categoria": "sintetico",
+      "origen": "sintetico",
+      "licencia": "CC0 1.0",
+      "fuente": "generar_sfx.py (local)"
+    },
+    {
+      "archivo": "pop.wav",
+      "duracion_s": 0.14,
+      "uso": "Aparicion de un elemento",
+      "volumen_sugerido": 0.25,
+      "categoria": "sintetico",
+      "origen": "sintetico",
+      "licencia": "CC0 1.0",
+      "fuente": "generar_sfx.py (local)"
+    },
+    {
+      "archivo": "whoosh.wav",
+      "duracion_s": 0.7,
+      "uso": "Transicion o barrido largo",
+      "volumen_sugerido": 0.3,
+      "categoria": "sintetico",
+      "origen": "sintetico",
+      "licencia": "CC0 1.0",
+      "fuente": "generar_sfx.py (local)"
+    },
+    {
+      "archivo": "whoosh_corto.wav",
+      "duracion_s": 0.35,
+      "uso": "Transicion rapida",
+      "volumen_sugerido": 0.3,
+      "categoria": "sintetico",
+      "origen": "sintetico",
+      "licencia": "CC0 1.0",
+      "fuente": "generar_sfx.py (local)"
+    },
+    {
+      "archivo": "riser.wav",
+      "duracion_s": 1.4,
+      "uso": "Tension creciente antes de un corte",
+      "volumen_sugerido": 0.28,
+      "categoria": "sintetico",
+      "origen": "sintetico",
+      "licencia": "CC0 1.0",
+      "fuente": "generar_sfx.py (local)"
+    },
+    {
+      "archivo": "impacto.wav",
+      "duracion_s": 0.55,
+      "uso": "Golpe o aparicion fuerte",
+      "volumen_sugerido": 0.35,
+      "categoria": "sintetico",
+      "origen": "sintetico",
+      "licencia": "CC0 1.0",
+      "fuente": "generar_sfx.py (local)"
+    },
+    {
+      "archivo": "sub_drop.wav",
+      "duracion_s": 0.8,
+      "uso": "Caida grave para dramatismo",
+      "volumen_sugerido": 0.3,
+      "categoria": "sintetico",
+      "origen": "sintetico",
+      "licencia": "CC0 1.0",
+      "fuente": "generar_sfx.py (local)"
+    },
+    {
+      "archivo": "notificacion.wav",
+      "duracion_s": 0.42,
+      "uso": "Dos notas de aviso",
+      "volumen_sugerido": 0.25,
+      "categoria": "sintetico",
+      "origen": "sintetico",
+      "licencia": "CC0 1.0",
+      "fuente": "generar_sfx.py (local)"
+    },
+    {
+      "archivo": "glitch.wav",
+      "duracion_s": 0.28,
+      "uso": "Error o fallo digital",
+      "volumen_sugerido": 0.2,
+      "categoria": "sintetico",
+      "origen": "sintetico",
+      "licencia": "CC0 1.0",
+      "fuente": "generar_sfx.py (local)"
+    },
+    {
+      "archivo": "tecleo.wav",
+      "duracion_s": 0.6,
+      "uso": "Teclas rapidas",
+      "volumen_sugerido": 0.2,
+      "categoria": "sintetico",
+      "origen": "sintetico",
+      "licencia": "CC0 1.0",
+      "fuente": "generar_sfx.py (local)"
+    },
+    {
+      "archivo": "ui_click_001.wav",
+      "duracion_s": 0.097,
+      "uso": "Clic de interfaz (variante 1)",
+      "volumen_sugerido": 0.22,
+      "categoria": "interfaz",
+      "origen": "Kenney (pack interface-sounds) via soundcn",
+      "licencia": "CC0 1.0",
+      "fuente": "https://raw.githubusercontent.com/kapishdima/soundcn/main/assets/kenney_interface-sounds/click_001.ogg"
+    },
+    {
+      "archivo": "ui_click_002.wav",
+      "duracion_s": 0.007,
+      "uso": "Clic de interfaz (variante 2)",
+      "volumen_sugerido": 0.22,
+      "categoria": "interfaz",
+      "origen": "Kenney (pack interface-sounds) via soundcn",
+      "licencia": "CC0 1.0",
+      "fuente": "https://raw.githubusercontent.com/kapishdima/soundcn/main/assets/kenney_interface-sounds/click_005.ogg"
+    },
+    {
+      "archivo": "ui_confirm_001.wav",
+      "duracion_s": 0.29,
+      "uso": "Confirmacion positiva",
+      "volumen_sugerido": 0.25,
+      "categoria": "interfaz",
+      "origen": "Kenney (pack interface-sounds) via soundcn",
+      "licencia": "CC0 1.0",
+      "fuente": "https://raw.githubusercontent.com/kapishdima/soundcn/main/assets/kenney_interface-sounds/confirmation_001.ogg"
+    },
+    {
+      "archivo": "ui_confirm_002.wav",
+      "duracion_s": 0.539,
+      "uso": "Confirmacion positiva (variante)",
+      "volumen_sugerido": 0.25,
+      "categoria": "interfaz",
+      "origen": "Kenney (pack interface-sounds) via soundcn",
+      "licencia": "CC0 1.0",
+      "fuente": "https://raw.githubusercontent.com/kapishdima/soundcn/main/assets/kenney_interface-sounds/confirmation_002.ogg"
+    },
+    {
+      "archivo": "ui_error_001.wav",
+      "duracion_s": 0.165,
+      "uso": "Error de interfaz",
+      "volumen_sugerido": 0.22,
+      "categoria": "interfaz",
+      "origen": "Kenney (pack interface-sounds) via soundcn",
+      "licencia": "CC0 1.0",
+      "fuente": "https://raw.githubusercontent.com/kapishdima/soundcn/main/assets/kenney_interface-sounds/error_002.ogg"
+    },
+    {
+      "archivo": "ui_error_002.wav",
+      "duracion_s": 0.104,
+      "uso": "Error de interfaz (variante)",
+      "volumen_sugerido": 0.22,
+      "categoria": "interfaz",
+      "origen": "Kenney (pack interface-sounds) via soundcn",
+      "licencia": "CC0 1.0",
+      "fuente": "https://raw.githubusercontent.com/kapishdima/soundcn/main/assets/kenney_interface-sounds/error_004.ogg"
+    },
+    {
+      "archivo": "ui_back_001.wav",
+      "duracion_s": 0.061,
+      "uso": "Retroceder o volver",
+      "volumen_sugerido": 0.22,
+      "categoria": "interfaz",
+      "origen": "Kenney (pack interface-sounds) via soundcn",
+      "licencia": "CC0 1.0",
+      "fuente": "https://raw.githubusercontent.com/kapishdima/soundcn/main/assets/kenney_interface-sounds/back_001.ogg"
+    },
+    {
+      "archivo": "ui_open_001.wav",
+      "duracion_s": 0.148,
+      "uso": "Abrir panel o menu",
+      "volumen_sugerido": 0.22,
+      "categoria": "interfaz",
+      "origen": "Kenney (pack interface-sounds) via soundcn",
+      "licencia": "CC0 1.0",
+      "fuente": "https://raw.githubusercontent.com/kapishdima/soundcn/main/assets/kenney_interface-sounds/open_001.ogg"
+    },
+    {
+      "archivo": "ui_close_001.wav",
+      "duracion_s": 0.148,
+      "uso": "Cerrar panel o menu",
+      "volumen_sugerido": 0.22,
+      "categoria": "interfaz",
+      "origen": "Kenney (pack interface-sounds) via soundcn",
+      "licencia": "CC0 1.0",
+      "fuente": "https://raw.githubusercontent.com/kapishdima/soundcn/main/assets/kenney_interface-sounds/close_001.ogg"
+    },
+    {
+      "archivo": "ui_drop_001.wav",
+      "duracion_s": 0.132,
+      "uso": "Soltar o colocar un elemento",
+      "volumen_sugerido": 0.25,
+      "categoria": "interfaz",
+      "origen": "Kenney (pack interface-sounds) via soundcn",
+      "licencia": "CC0 1.0",
+      "fuente": "https://raw.githubusercontent.com/kapishdima/soundcn/main/assets/kenney_interface-sounds/drop_001.ogg"
+    },
+    {
+      "archivo": "ui_select_001.wav",
+      "duracion_s": 0.04,
+      "uso": "Seleccionar elemento",
+      "volumen_sugerido": 0.22,
+      "categoria": "interfaz",
+      "origen": "Kenney (pack interface-sounds) via soundcn",
+      "licencia": "CC0 1.0",
+      "fuente": "https://raw.githubusercontent.com/kapishdima/soundcn/main/assets/kenney_interface-sounds/select_001.ogg"
+    },
+    {
+      "archivo": "ui_switch_001.wav",
+      "duracion_s": 0.615,
+      "uso": "Cambiar de pestana o interruptor",
+      "volumen_sugerido": 0.22,
+      "categoria": "interfaz",
+      "origen": "Kenney (pack interface-sounds) via soundcn",
+      "licencia": "CC0 1.0",
+      "fuente": "https://raw.githubusercontent.com/kapishdima/soundcn/main/assets/kenney_interface-sounds/switch_001.ogg"
+    },
+    {
+      "archivo": "ui_toggle_001.wav",
+      "duracion_s": 0.136,
+      "uso": "Alternar una opcion",
+      "volumen_sugerido": 0.22,
+      "categoria": "interfaz",
+      "origen": "Kenney (pack interface-sounds) via soundcn",
+      "licencia": "CC0 1.0",
+      "fuente": "https://raw.githubusercontent.com/kapishdima/soundcn/main/assets/kenney_interface-sounds/toggle_001.ogg"
+    },
+    {
+      "archivo": "ui_tick_001.wav",
+      "duracion_s": 0.045,
+      "uso": "Marca o check",
+      "volumen_sugerido": 0.2,
+      "categoria": "interfaz",
+      "origen": "Kenney (pack interface-sounds) via soundcn",
+      "licencia": "CC0 1.0",
+      "fuente": "https://raw.githubusercontent.com/kapishdima/soundcn/main/assets/kenney_interface-sounds/tick_001.ogg"
+    },
+    {
+      "archivo": "ui_scroll_001.wav",
+      "duracion_s": 1.0,
+      "uso": "Desplazamiento o scroll",
+      "volumen_sugerido": 0.2,
+      "categoria": "interfaz",
+      "origen": "Kenney (pack interface-sounds) via soundcn",
+      "licencia": "CC0 1.0",
+      "fuente": "https://raw.githubusercontent.com/kapishdima/soundcn/main/assets/kenney_interface-sounds/scroll_001.ogg"
+    },
+    {
+      "archivo": "ui_question_001.wav",
+      "duracion_s": 0.491,
+      "uso": "Duda o pregunta",
+      "volumen_sugerido": 0.22,
+      "categoria": "interfaz",
+      "origen": "Kenney (pack interface-sounds) via soundcn",
+      "licencia": "CC0 1.0",
+      "fuente": "https://raw.githubusercontent.com/kapishdima/soundcn/main/assets/kenney_interface-sounds/question_001.ogg"
+    },
+    {
+      "archivo": "ui_glitch_001.wav",
+      "duracion_s": 0.017,
+      "uso": "Fallo digital suave",
+      "volumen_sugerido": 0.2,
+      "categoria": "interfaz",
+      "origen": "Kenney (pack interface-sounds) via soundcn",
+      "licencia": "CC0 1.0",
+      "fuente": "https://raw.githubusercontent.com/kapishdima/soundcn/main/assets/kenney_interface-sounds/glitch_001.ogg"
+    },
+    {
+      "archivo": "ui_maximize_001.wav",
+      "duracion_s": 0.258,
+      "uso": "Maximizar ventana",
+      "volumen_sugerido": 0.22,
+      "categoria": "interfaz",
+      "origen": "Kenney (pack interface-sounds) via soundcn",
+      "licencia": "CC0 1.0",
+      "fuente": "https://raw.githubusercontent.com/kapishdima/soundcn/main/assets/kenney_interface-sounds/maximize_001.ogg"
+    },
+    {
+      "archivo": "ui_minimize_001.wav",
+      "duracion_s": 0.258,
+      "uso": "Minimizar ventana",
+      "volumen_sugerido": 0.22,
+      "categoria": "interfaz",
+      "origen": "Kenney (pack interface-sounds) via soundcn",
+      "licencia": "CC0 1.0",
+      "fuente": "https://raw.githubusercontent.com/kapishdima/soundcn/main/assets/kenney_interface-sounds/minimize_001.ogg"
+    },
+    {
+      "archivo": "impact_soft_001.wav",
+      "duracion_s": 0.115,
+      "uso": "Golpe suave",
+      "volumen_sugerido": 0.28,
+      "categoria": "impacto",
+      "origen": "Kenney (pack impact-sounds) via soundcn",
+      "licencia": "CC0 1.0",
+      "fuente": "https://raw.githubusercontent.com/kapishdima/soundcn/main/assets/kenney_impact-sounds/impactSoft_medium_000.ogg"
+    },
+    {
+      "archivo": "impact_soft_002.wav",
+      "duracion_s": 0.18,
+      "uso": "Golpe suave (variante)",
+      "volumen_sugerido": 0.28,
+      "categoria": "impacto",
+      "origen": "Kenney (pack impact-sounds) via soundcn",
+      "licencia": "CC0 1.0",
+      "fuente": "https://raw.githubusercontent.com/kapishdima/soundcn/main/assets/kenney_impact-sounds/impactSoft_medium_001.ogg"
+    },
+    {
+      "archivo": "impact_wood_001.wav",
+      "duracion_s": 0.33,
+      "uso": "Golpe de madera",
+      "volumen_sugerido": 0.3,
+      "categoria": "impacto",
+      "origen": "Kenney (pack impact-sounds) via soundcn",
+      "licencia": "CC0 1.0",
+      "fuente": "https://raw.githubusercontent.com/kapishdima/soundcn/main/assets/kenney_impact-sounds/impactWood_medium_000.ogg"
+    },
+    {
+      "archivo": "impact_metal_001.wav",
+      "duracion_s": 0.269,
+      "uso": "Golpe metalico",
+      "volumen_sugerido": 0.3,
+      "categoria": "impacto",
+      "origen": "Kenney (pack impact-sounds) via soundcn",
+      "licencia": "CC0 1.0",
+      "fuente": "https://raw.githubusercontent.com/kapishdima/soundcn/main/assets/kenney_impact-sounds/impactMetal_medium_000.ogg"
+    },
+    {
+      "archivo": "impact_glass_001.wav",
+      "duracion_s": 0.54,
+      "uso": "Golpe de cristal",
+      "volumen_sugerido": 0.28,
+      "categoria": "impacto",
+      "origen": "Kenney (pack impact-sounds) via soundcn",
+      "licencia": "CC0 1.0",
+      "fuente": "https://raw.githubusercontent.com/kapishdima/soundcn/main/assets/kenney_impact-sounds/impactGlass_medium_000.ogg"
+    },
+    {
+      "archivo": "impact_punch_001.wav",
+      "duracion_s": 0.431,
+      "uso": "Golpe seco o punetazo",
+      "volumen_sugerido": 0.32,
+      "categoria": "impacto",
+      "origen": "Kenney (pack impact-sounds) via soundcn",
+      "licencia": "CC0 1.0",
+      "fuente": "https://raw.githubusercontent.com/kapishdima/soundcn/main/assets/kenney_impact-sounds/impactPunch_medium_000.ogg"
+    },
+    {
+      "archivo": "impact_bell_001.wav",
+      "duracion_s": 1.48,
+      "uso": "Campana o golpe resonante",
+      "volumen_sugerido": 0.3,
+      "categoria": "impacto",
+      "origen": "Kenney (pack impact-sounds) via soundcn",
+      "licencia": "CC0 1.0",
+      "fuente": "https://raw.githubusercontent.com/kapishdima/soundcn/main/assets/kenney_impact-sounds/impactBell_heavy_000.ogg"
+    },
+    {
+      "archivo": "impact_plate_001.wav",
+      "duracion_s": 0.609,
+      "uso": "Golpe de placa",
+      "volumen_sugerido": 0.28,
+      "categoria": "impacto",
+      "origen": "Kenney (pack impact-sounds) via soundcn",
+      "licencia": "CC0 1.0",
+      "fuente": "https://raw.githubusercontent.com/kapishdima/soundcn/main/assets/kenney_impact-sounds/impactPlate_medium_000.ogg"
+    },
+    {
+      "archivo": "footstep_concrete_001.wav",
+      "duracion_s": 0.103,
+      "uso": "Paso sobre hormigon",
+      "volumen_sugerido": 0.22,
+      "categoria": "pasos",
+      "origen": "Kenney (pack impact-sounds) via soundcn",
+      "licencia": "CC0 1.0",
+      "fuente": "https://raw.githubusercontent.com/kapishdima/soundcn/main/assets/kenney_impact-sounds/footstep_concrete_000.ogg"
+    },
+    {
+      "archivo": "footstep_wood_001.wav",
+      "duracion_s": 0.271,
+      "uso": "Paso sobre madera",
+      "volumen_sugerido": 0.22,
+      "categoria": "pasos",
+      "origen": "Kenney (pack impact-sounds) via soundcn",
+      "licencia": "CC0 1.0",
+      "fuente": "https://raw.githubusercontent.com/kapishdima/soundcn/main/assets/kenney_impact-sounds/footstep_wood_000.ogg"
+    },
+    {
+      "archivo": "footstep_carpet_001.wav",
+      "duracion_s": 0.167,
+      "uso": "Paso sobre alfombra",
+      "volumen_sugerido": 0.2,
+      "categoria": "pasos",
+      "origen": "Kenney (pack impact-sounds) via soundcn",
+      "licencia": "CC0 1.0",
+      "fuente": "https://raw.githubusercontent.com/kapishdima/soundcn/main/assets/kenney_impact-sounds/footstep_carpet_000.ogg"
+    },
+    {
+      "archivo": "rpg_coins_001.wav",
+      "duracion_s": 0.846,
+      "uso": "Monedas o recompensa",
+      "volumen_sugerido": 0.25,
+      "categoria": "objetos",
+      "origen": "Kenney (pack rpg-audio) via soundcn",
+      "licencia": "CC0 1.0",
+      "fuente": "https://raw.githubusercontent.com/kapishdima/soundcn/main/assets/kenney_rpg-audio/handleCoins.ogg"
+    },
+    {
+      "archivo": "rpg_coins_002.wav",
+      "duracion_s": 0.338,
+      "uso": "Monedas (variante)",
+      "volumen_sugerido": 0.25,
+      "categoria": "objetos",
+      "origen": "Kenney (pack rpg-audio) via soundcn",
+      "licencia": "CC0 1.0",
+      "fuente": "https://raw.githubusercontent.com/kapishdima/soundcn/main/assets/kenney_rpg-audio/handleCoins2.ogg"
+    },
+    {
+      "archivo": "rpg_door_open_001.wav",
+      "duracion_s": 0.919,
+      "uso": "Puerta que se abre",
+      "volumen_sugerido": 0.25,
+      "categoria": "objetos",
+      "origen": "Kenney (pack rpg-audio) via soundcn",
+      "licencia": "CC0 1.0",
+      "fuente": "https://raw.githubusercontent.com/kapishdima/soundcn/main/assets/kenney_rpg-audio/doorOpen_1.ogg"
+    },
+    {
+      "archivo": "rpg_door_close_001.wav",
+      "duracion_s": 0.675,
+      "uso": "Puerta que se cierra",
+      "volumen_sugerido": 0.25,
+      "categoria": "objetos",
+      "origen": "Kenney (pack rpg-audio) via soundcn",
+      "licencia": "CC0 1.0",
+      "fuente": "https://raw.githubusercontent.com/kapishdima/soundcn/main/assets/kenney_rpg-audio/doorClose_1.ogg"
+    },
+    {
+      "archivo": "rpg_book_flip_001.wav",
+      "duracion_s": 0.769,
+      "uso": "Pasar pagina de libro",
+      "volumen_sugerido": 0.22,
+      "categoria": "objetos",
+      "origen": "Kenney (pack rpg-audio) via soundcn",
+      "licencia": "CC0 1.0",
+      "fuente": "https://raw.githubusercontent.com/kapishdima/soundcn/main/assets/kenney_rpg-audio/bookFlip1.ogg"
+    },
+    {
+      "archivo": "rpg_book_open_001.wav",
+      "duracion_s": 0.151,
+      "uso": "Abrir libro",
+      "volumen_sugerido": 0.22,
+      "categoria": "objetos",
+      "origen": "Kenney (pack rpg-audio) via soundcn",
+      "licencia": "CC0 1.0",
+      "fuente": "https://raw.githubusercontent.com/kapishdima/soundcn/main/assets/kenney_rpg-audio/bookOpen.ogg"
+    },
+    {
+      "archivo": "rpg_creak_001.wav",
+      "duracion_s": 0.661,
+      "uso": "Crujido o tension",
+      "volumen_sugerido": 0.22,
+      "categoria": "objetos",
+      "origen": "Kenney (pack rpg-audio) via soundcn",
+      "licencia": "CC0 1.0",
+      "fuente": "https://raw.githubusercontent.com/kapishdima/soundcn/main/assets/kenney_rpg-audio/creak1.ogg"
+    },
+    {
+      "archivo": "rpg_metal_click_001.wav",
+      "duracion_s": 0.446,
+      "uso": "Clic metalico",
+      "volumen_sugerido": 0.22,
+      "categoria": "objetos",
+      "origen": "Kenney (pack rpg-audio) via soundcn",
+      "licencia": "CC0 1.0",
+      "fuente": "https://raw.githubusercontent.com/kapishdima/soundcn/main/assets/kenney_rpg-audio/metalClick.ogg"
+    },
+    {
+      "archivo": "rpg_metal_latch_001.wav",
+      "duracion_s": 0.261,
+      "uso": "Pestillo metalico",
+      "volumen_sugerido": 0.22,
+      "categoria": "objetos",
+      "origen": "Kenney (pack rpg-audio) via soundcn",
+      "licencia": "CC0 1.0",
+      "fuente": "https://raw.githubusercontent.com/kapishdima/soundcn/main/assets/kenney_rpg-audio/metalLatch.ogg"
+    },
+    {
+      "archivo": "sci_explosion_001.wav",
+      "duracion_s": 0.777,
+      "uso": "Explosion",
+      "volumen_sugerido": 0.32,
+      "categoria": "ciencia_ficcion",
+      "origen": "Kenney (pack sci-fi-sounds) via soundcn",
+      "licencia": "CC0 1.0",
+      "fuente": "https://raw.githubusercontent.com/kapishdima/soundcn/main/assets/kenney_sci-fi-sounds/explosionCrunch_000.ogg"
+    },
+    {
+      "archivo": "sci_low_explosion_001.wav",
+      "duracion_s": 2.0,
+      "uso": "Explosion grave",
+      "volumen_sugerido": 0.32,
+      "categoria": "ciencia_ficcion",
+      "origen": "Kenney (pack sci-fi-sounds) via soundcn",
+      "licencia": "CC0 1.0",
+      "fuente": "https://raw.githubusercontent.com/kapishdima/soundcn/main/assets/kenney_sci-fi-sounds/lowFrequency_explosion_000.ogg"
+    },
+    {
+      "archivo": "sci_impact_metal_001.wav",
+      "duracion_s": 0.635,
+      "uso": "Impacto metalico sci-fi",
+      "volumen_sugerido": 0.3,
+      "categoria": "ciencia_ficcion",
+      "origen": "Kenney (pack sci-fi-sounds) via soundcn",
+      "licencia": "CC0 1.0",
+      "fuente": "https://raw.githubusercontent.com/kapishdima/soundcn/main/assets/kenney_sci-fi-sounds/impactMetal_000.ogg"
+    },
+    {
+      "archivo": "sci_computer_001.wav",
+      "duracion_s": 5.0,
+      "uso": "Ruido de computadora o datos",
+      "volumen_sugerido": 0.2,
+      "categoria": "ciencia_ficcion",
+      "origen": "Kenney (pack sci-fi-sounds) via soundcn",
+      "licencia": "CC0 1.0",
+      "fuente": "https://raw.githubusercontent.com/kapishdima/soundcn/main/assets/kenney_sci-fi-sounds/computerNoise_000.ogg"
+    },
+    {
+      "archivo": "sci_forcefield_001.wav",
+      "duracion_s": 0.954,
+      "uso": "Campo de fuerza",
+      "volumen_sugerido": 0.24,
+      "categoria": "ciencia_ficcion",
+      "origen": "Kenney (pack sci-fi-sounds) via soundcn",
+      "licencia": "CC0 1.0",
+      "fuente": "https://raw.githubusercontent.com/kapishdima/soundcn/main/assets/kenney_sci-fi-sounds/forceField_000.ogg"
+    },
+    {
+      "archivo": "sci_laser_retro_001.wav",
+      "duracion_s": 0.235,
+      "uso": "Laser retro",
+      "volumen_sugerido": 0.25,
+      "categoria": "ciencia_ficcion",
+      "origen": "Kenney (pack sci-fi-sounds) via soundcn",
+      "licencia": "CC0 1.0",
+      "fuente": "https://raw.githubusercontent.com/kapishdima/soundcn/main/assets/kenney_sci-fi-sounds/laserRetro_000.ogg"
+    },
+    {
+      "archivo": "sci_engine_low_001.wav",
+      "duracion_s": 5.0,
+      "uso": "Motor espacial grave o ambiente",
+      "volumen_sugerido": 0.18,
+      "categoria": "ciencia_ficcion",
+      "origen": "Kenney (pack sci-fi-sounds) via soundcn",
+      "licencia": "CC0 1.0",
+      "fuente": "https://raw.githubusercontent.com/kapishdima/soundcn/main/assets/kenney_sci-fi-sounds/spaceEngineLow_000.ogg"
+    },
+    {
+      "archivo": "sci_door_open_001.wav",
+      "duracion_s": 0.532,
+      "uso": "Puerta automatica sci-fi",
+      "volumen_sugerido": 0.24,
+      "categoria": "ciencia_ficcion",
+      "origen": "Kenney (pack sci-fi-sounds) via soundcn",
+      "licencia": "CC0 1.0",
+      "fuente": "https://raw.githubusercontent.com/kapishdima/soundcn/main/assets/kenney_sci-fi-sounds/doorOpen_000.ogg"
+    },
+    {
+      "archivo": "jingle_8bit_001.wav",
+      "duracion_s": 1.758,
+      "uso": "Jingle retro breve",
+      "volumen_sugerido": 0.25,
+      "categoria": "jingle",
+      "origen": "Kenney (pack music-jingles/8-Bit jingles) via soundcn",
+      "licencia": "CC0 1.0",
+      "fuente": "https://raw.githubusercontent.com/kapishdima/soundcn/main/assets/kenney_music-jingles/8-Bit%20jingles/jingles_NES00.ogg"
+    },
+    {
+      "archivo": "jingle_pizzicato_001.wav",
+      "duracion_s": 0.494,
+      "uso": "Jingle de cuerdas pizzicato breve",
+      "volumen_sugerido": 0.25,
+      "categoria": "jingle",
+      "origen": "Kenney (pack music-jingles/Pizzicato jingles) via soundcn",
+      "licencia": "CC0 1.0",
+      "fuente": "https://raw.githubusercontent.com/kapishdima/soundcn/main/assets/kenney_music-jingles/Pizzicato%20jingles/jingles_PIZZI00.ogg"
+    },
+    {
+      "archivo": "jingle_hit_001.wav",
+      "duracion_s": 0.284,
+      "uso": "Jingle de percusion breve",
+      "volumen_sugerido": 0.25,
+      "categoria": "jingle",
+      "origen": "Kenney (pack music-jingles/Hit jingles) via soundcn",
+      "licencia": "CC0 1.0",
+      "fuente": "https://raw.githubusercontent.com/kapishdima/soundcn/main/assets/kenney_music-jingles/Hit%20jingles/jingles_HIT00.ogg"
+    },
+    {
+      "archivo": "remotion_whoosh.wav",
+      "duracion_s": 0.154,
+      "uso": "Barrido de Remotion (whoosh)",
+      "volumen_sugerido": 0.28,
+      "categoria": "transicion",
+      "origen": "Remotion media (remotion.media, lista de la skill remotion-markup)",
+      "licencia": "Remotion media (demo oficial; sin licencia explicita)",
+      "fuente": "https://remotion.media/whoosh.wav"
+    },
+    {
+      "archivo": "remotion_whip.wav",
+      "duracion_s": 0.173,
+      "uso": "Latigo rapido de Remotion (whip)",
+      "volumen_sugerido": 0.28,
+      "categoria": "transicion",
+      "origen": "Remotion media (remotion.media, lista de la skill remotion-markup)",
+      "licencia": "Remotion media (demo oficial; sin licencia explicita)",
+      "fuente": "https://remotion.media/whip.wav"
+    },
+    {
+      "archivo": "remotion_page_turn.wav",
+      "duracion_s": 0.4,
+      "uso": "Pasar pagina (Remotion media)",
+      "volumen_sugerido": 0.24,
+      "categoria": "interfaz",
+      "origen": "Remotion media (remotion.media, lista de la skill remotion-markup)",
+      "licencia": "Remotion media (demo oficial; sin licencia explicita)",
+      "fuente": "https://remotion.media/page-turn.wav"
+    },
+    {
+      "archivo": "remotion_switch.wav",
+      "duracion_s": 0.33,
+      "uso": "Interruptor (Remotion media)",
+      "volumen_sugerido": 0.22,
+      "categoria": "interfaz",
+      "origen": "Remotion media (remotion.media, lista de la skill remotion-markup)",
+      "licencia": "Remotion media (demo oficial; sin licencia explicita)",
+      "fuente": "https://remotion.media/switch.wav"
+    },
+    {
+      "archivo": "remotion_mouse_click.wav",
+      "duracion_s": 0.397,
+      "uso": "Clic de raton (Remotion media)",
+      "volumen_sugerido": 0.22,
+      "categoria": "interfaz",
+      "origen": "Remotion media (remotion.media, lista de la skill remotion-markup)",
+      "licencia": "Remotion media (demo oficial; sin licencia explicita)",
+      "fuente": "https://remotion.media/mouse-click.wav"
+    },
+    {
+      "archivo": "remotion_shutter_modern.wav",
+      "duracion_s": 0.489,
+      "uso": "Obturador moderno (Remotion media)",
+      "volumen_sugerido": 0.24,
+      "categoria": "interfaz",
+      "origen": "Remotion media (remotion.media, lista de la skill remotion-markup)",
+      "licencia": "Remotion media (demo oficial; sin licencia explicita)",
+      "fuente": "https://remotion.media/shutter-modern.wav"
+    },
+    {
+      "archivo": "remotion_shutter_old.wav",
+      "duracion_s": 0.314,
+      "uso": "Obturador antiguo (Remotion media)",
+      "volumen_sugerido": 0.24,
+      "categoria": "interfaz",
+      "origen": "Remotion media (remotion.media, lista de la skill remotion-markup)",
+      "licencia": "Remotion media (demo oficial; sin licencia explicita)",
+      "fuente": "https://remotion.media/shutter-old.wav"
+    },
+    {
+      "archivo": "remotion_ding.wav",
+      "duracion_s": 1.4,
+      "uso": "Campanilla o aviso (Remotion media)",
+      "volumen_sugerido": 0.24,
+      "categoria": "interfaz",
+      "origen": "Remotion media (remotion.media, lista de la skill remotion-markup)",
+      "licencia": "Remotion media (demo oficial; sin licencia explicita)",
+      "fuente": "https://remotion.media/ding.wav"
+    }
+  ]
+}

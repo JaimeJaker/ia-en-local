@@ -6,6 +6,7 @@ import argparse
 import ctypes
 import json
 import logging
+import sys
 import subprocess
 import threading
 import time
@@ -15,6 +16,11 @@ from ctypes import wintypes
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import urlsplit
+
+PROJECT_ROOT = Path(__file__).resolve().parents[1]
+if str(PROJECT_ROOT) not in sys.path:
+    sys.path.insert(0, str(PROJECT_ROOT))
+from compartido.coordinator import ResourceLease, resource_status
 
 HOP_BY_HOP_HEADERS = {
     "connection",
@@ -84,15 +90,27 @@ def chat_request_needs_vision(body: bytes | None) -> bool:
         if isinstance(value, dict):
             if "image_url" in value:
                 return True
+            if value.get("type") in {"input_image", "image"} and any(
+                key in value for key in ("image", "url", "source", "data")
+            ):
+                return True
             return any(contains_image(item) for item in value.values())
         if isinstance(value, list):
             return any(contains_image(item) for item in value)
         return False
 
-    return contains_image(payload)
+    # Solo los mensajes pueden contener imágenes reales; evitar falsos positivos
+    # de esquemas de herramientas o metadatos que mencionen "image_url".
+    return contains_image(payload.get("messages"))
+
+
+class ResourceHandoffActive(RuntimeError):
+    """Qwen is reserved while another local model uses the machine resources."""
 
 
 class BackendManager:
+    RESOURCE_HANDOFF_LEASE_SECONDS = 6 * 60 * 60
+
     def __init__(
         self,
         backend_url: str,
@@ -120,7 +138,21 @@ class BackendManager:
         self._last_activity: float | None = None
         self._process: subprocess.Popen | None = None
         self._owned_server_pid: int | None = None
+        self._resource_handoff = False
+        self._resource_handoff_deadline: float | None = None
         self._shutdown = threading.Event()
+        self._gpu_lease = ResourceLease("qwen-llama-server")
+
+    def _clear_resource_handoff_locked(self) -> None:
+        self._resource_handoff = False
+        self._resource_handoff_deadline = None
+        self._condition.notify_all()
+
+    def _expire_resource_handoff_locked(self) -> None:
+        deadline = self._resource_handoff_deadline
+        if deadline is not None and time.monotonic() >= deadline:
+            logging.warning("La reserva de recursos para TTS venció; Qwen vuelve a estar disponible.")
+            self._clear_resource_handoff_locked()
 
     def _health(self) -> bool:
         request = urllib.request.Request(self.backend_url + "/health")
@@ -157,14 +189,19 @@ class BackendManager:
         ]
         args.append("-Vision" if vision else "-NoVision")
         flags = getattr(subprocess, "CREATE_NO_WINDOW", 0)
-        return subprocess.Popen(
-            args,
-            cwd=str(self.server_script.parent),
-            stdin=subprocess.DEVNULL,
-            stdout=subprocess.DEVNULL,
-            stderr=subprocess.STDOUT,
-            creationflags=flags,
-        )
+        self._gpu_lease.acquire()
+        try:
+            return subprocess.Popen(
+                args,
+                cwd=str(self.server_script.parent),
+                stdin=subprocess.DEVNULL,
+                stdout=subprocess.DEVNULL,
+                stderr=subprocess.STDOUT,
+                creationflags=flags,
+            )
+        except Exception:
+            self._gpu_lease.release()
+            raise
 
     def _backend_port(self) -> int:
         return urlsplit(self.backend_url).port or 80
@@ -225,6 +262,8 @@ class BackendManager:
     def _wait_until_ready(self, process: subprocess.Popen) -> None:
         deadline = time.monotonic() + self.startup_timeout
         while time.monotonic() < deadline:
+            if self._shutdown.is_set():
+                raise RuntimeError("El proxy se está cerrando.")
             if self._health():
                 return
             if process.poll() is not None:
@@ -245,24 +284,44 @@ class BackendManager:
         else:
             desired_vision = chat_request_needs_vision(body)
 
-        deadline = time.monotonic() + 30
+        # Solo se espera si hace falta cambiar de modo (texto <-> visión).
+        # Dos peticiones de texto concurrentes pueden compartir el backend sin
+        # bloquearse; antes se esperaba siempre a activas==0 y la segunda daba 502.
+        deadline = time.monotonic() + max(30.0, float(self.startup_timeout))
+        awaiting_logged = False
         while True:
             with self._condition:
-                if self._active_requests == 0:
+                self._expire_resource_handoff_locked()
+                if self._resource_handoff:
+                    raise ResourceHandoffActive("Qwen está reservado para una generación con Chatterbox.")
+                if self._vision_enabled == desired_vision:
+                    return
+                if (
+                    self._active_requests == 0
+                    and not self._starting
+                    and not self._stopping
+                ):
+                    should_stop = self._process is not None
+                    if should_stop:
+                        self._stopping = True
+                    else:
+                        self._vision_enabled = desired_vision
+                        self._condition.notify_all()
+                        return
                     break
                 remaining = deadline - time.monotonic()
                 if remaining <= 0:
                     raise TimeoutError("No se pudo cambiar el modo de visión: hay peticiones activas.")
+                if not awaiting_logged:
+                    logging.info(
+                        "Cambio a visión=%s solicitado; esperando a que terminen las peticiones activas.",
+                        desired_vision,
+                    )
+                    awaiting_logged = True
                 self._condition.wait(timeout=min(1.0, remaining))
 
-        with self._condition:
-            if self._vision_enabled == desired_vision:
-                return
-            should_stop = self._process is not None
-            if should_stop:
-                self._stopping = True
-
         if should_stop:
+            logging.info("Reiniciando llama-server para modo visión=%s.", desired_vision)
             try:
                 self._stop_owned_backend()
             finally:
@@ -270,18 +329,26 @@ class BackendManager:
                     self._stopping = False
                     self._vision_enabled = desired_vision
                     self._condition.notify_all()
-        else:
-            with self._condition:
-                self._vision_enabled = desired_vision
-                self._condition.notify_all()
 
-    def begin_request(self, body: bytes | None = None) -> None:
+    def begin_request(self, body: bytes | None = None, allow_handoff: bool = False) -> None:
+        with self._condition:
+            if self._shutdown.is_set():
+                raise RuntimeError("El proxy se está cerrando.")
+            self._expire_resource_handoff_locked()
+            if self._resource_handoff and not allow_handoff:
+                raise ResourceHandoffActive("Qwen está reservado para una generación con Chatterbox.")
         if body is not None:
             self.prepare_backend_for_request(body)
         while True:
             with self._condition:
                 while self._starting or self._stopping:
                     self._condition.wait()
+                    self._expire_resource_handoff_locked()
+                if self._shutdown.is_set():
+                    raise RuntimeError("El proxy se está cerrando.")
+                self._expire_resource_handoff_locked()
+                if self._resource_handoff and not allow_handoff:
+                    raise ResourceHandoffActive("Qwen está reservado para una generación con Chatterbox.")
                 if self._health():
                     if self._process is None:
                         logging.info("Usando llama-server ya activo; no es propiedad del proxy.")
@@ -302,6 +369,8 @@ class BackendManager:
                     process = self._start_process(self._vision_enabled)
                     with self._condition:
                         self._process = process
+                        if self._shutdown.is_set():
+                            raise RuntimeError("El proxy se está cerrando.")
                 self._wait_until_ready(process)
                 owned_pid = self._server_pid_on_backend_port()
                 tree_pid = self._server_pid_in_process_tree(process.pid)
@@ -327,11 +396,29 @@ class BackendManager:
             self._last_activity = time.monotonic()
             self._condition.notify_all()
 
-    def sleep_backend(self, wait: bool = False, timeout_seconds: float = 30.0) -> tuple[int, dict]:
+    def sleep_backend(
+        self,
+        wait: bool = False,
+        timeout_seconds: float = 30.0,
+        hold: bool = False,
+    ) -> tuple[int, dict]:
         """Detiene el backend propiedad del proxy y mantiene el proxy escuchando."""
         deadline = time.monotonic() + max(0.0, timeout_seconds)
         with self._condition:
+            self._expire_resource_handoff_locked()
+            if hold:
+                if self._resource_handoff:
+                    return 409, {
+                        "status": "resource_handoff_active",
+                        "hint": "Ya hay una generación TTS usando los recursos.",
+                    }
+                self._resource_handoff = True
+                self._resource_handoff_deadline = (
+                    time.monotonic() + self.RESOURCE_HANDOFF_LEASE_SECONDS
+                )
             if self._active_requests > 0 and not wait:
+                if hold:
+                    self._clear_resource_handoff_locked()
                 return 409, {
                     "status": "busy",
                     "active_requests": self._active_requests,
@@ -341,6 +428,8 @@ class BackendManager:
             while self._active_requests > 0:
                 remaining = deadline - time.monotonic()
                 if remaining <= 0:
+                    if hold:
+                        self._clear_resource_handoff_locked()
                     return 409, {
                         "status": "busy",
                         "active_requests": self._active_requests,
@@ -349,6 +438,8 @@ class BackendManager:
                 self._condition.wait(timeout=min(1.0, remaining))
 
             if self._starting or self._stopping:
+                if hold:
+                    self._clear_resource_handoff_locked()
                 return 409, {
                     "status": "busy",
                     "starting": self._starting,
@@ -358,38 +449,108 @@ class BackendManager:
 
             if self._process is None:
                 self._last_activity = time.monotonic()
-                return 200, {"status": "already asleep", "backend_running": bool(self._health())}
+                backend_running = bool(self._health())
+                if hold and backend_running:
+                    self._clear_resource_handoff_locked()
+                    return 409, {
+                        "status": "external_backend",
+                        "backend_running": True,
+                        "hint": "El backend activo no pertenece al proxy y no se puede descargar de forma segura.",
+                    }
+                return 200, {
+                    "status": "already asleep",
+                    "backend_running": backend_running,
+                    "resource_handoff": self._resource_handoff,
+                }
 
             if self._process.poll() is not None:
                 self._process = None
                 self._owned_server_pid = None
                 self._last_activity = time.monotonic()
-                return 200, {"status": "already asleep", "backend_running": bool(self._health())}
+                backend_running = bool(self._health())
+                if hold and backend_running:
+                    self._clear_resource_handoff_locked()
+                    return 409, {
+                        "status": "external_backend",
+                        "backend_running": True,
+                        "hint": "El backend activo no pertenece al proxy y no se puede descargar de forma segura.",
+                    }
+                return 200, {
+                    "status": "already asleep",
+                    "backend_running": backend_running,
+                    "resource_handoff": self._resource_handoff,
+                }
 
             self._stopping = True
 
+        stopped = False
         try:
             self._stop_owned_backend()
+            stopped = True
         finally:
             with self._condition:
+                if hold and not stopped:
+                    self._clear_resource_handoff_locked()
                 self._stopping = False
                 self._last_activity = time.monotonic()
                 self._condition.notify_all()
 
+        backend_running = bool(self._health())
+        if hold and backend_running:
+            with self._condition:
+                self._clear_resource_handoff_locked()
+            return 409, {
+                "status": "backend_still_running",
+                "backend_running": True,
+                "hint": "No se pudo detener llama-server; Chatterbox no debe iniciar en paralelo.",
+            }
         return 200, {
             "status": "asleep",
-            "backend_running": bool(self._health()),
+            "backend_running": backend_running,
+            "resource_handoff": self._resource_handoff,
         }
+
+    def release_handoff(self) -> dict:
+        """Libera la reserva sin recargar Qwen; la proxima peticion lo arrancara."""
+        with self._condition:
+            was_active = self._resource_handoff
+            self._clear_resource_handoff_locked()
+        return {
+            "status": "released" if was_active else "no_handoff",
+            "resource_handoff": False,
+        }
+
+    def resume_backend(self) -> dict:
+        """Reload Qwen before allowing new requests after a TTS handoff."""
+        started = False
+        try:
+            self.begin_request(allow_handoff=True)
+            started = True
+            if not self._health():
+                raise RuntimeError("llama-server no respondió después de recargar Qwen.")
+            return {
+                "status": "awake",
+                "backend_running": True,
+                "resource_handoff": False,
+            }
+        finally:
+            if started:
+                self.end_request()
+            with self._condition:
+                self._clear_resource_handoff_locked()
 
     def status(self) -> dict:
         with self._condition:
+            self._expire_resource_handoff_locked()
             return {
                 "proxy": "ok",
                 "active_requests": self._active_requests,
                 "idle_shutdown_seconds": self.idle_seconds,
                 "stopping_backend": self._stopping,
+                "resource_handoff": self._resource_handoff,
                 "vision_mode": self.vision_mode,
                 "vision_enabled": self._vision_enabled,
+                "gpu": resource_status(),
             }
 
     def _stop_owned_backend(self) -> None:
@@ -402,38 +563,41 @@ class BackendManager:
         if pid is None and process is not None and process.poll() is None:
             pid = self._server_pid_in_process_tree(process.pid)
 
-        if pid is not None:
-            command = (
-                "$p = Get-CimInstance Win32_Process -Filter 'ProcessId={pid}'; "
-                "if (-not $p -or $p.Name -ne 'llama-server.exe' -or "
-                "$p.ExecutablePath -ine '{exe}') {{ exit 2 }}; "
-                "Stop-Process -Id {pid} -Force"
-            ).format(pid=pid, exe=str(self.server_exe).replace("'", "''"))
-            result = subprocess.run(
-                ["powershell.exe", "-NoProfile", "-NonInteractive", "-Command", command],
-                capture_output=True,
-                text=True,
-                timeout=15,
-                check=False,
-            )
-            if result.returncode == 0:
-                logging.info("Servidor local detenido (PID %s).", pid)
-            else:
-                logging.error(
-                    "No se pudo detener llama-server (PID %s): %s",
-                    pid,
-                    result.stderr.strip() or result.stdout.strip(),
+        try:
+            if pid is not None:
+                command = (
+                    "$p = Get-CimInstance Win32_Process -Filter 'ProcessId={pid}'; "
+                    "if (-not $p -or $p.Name -ne 'llama-server.exe' -or "
+                    "$p.ExecutablePath -ine '{exe}') {{ exit 2 }}; "
+                    "Stop-Process -Id {pid} -Force"
+                ).format(pid=pid, exe=str(self.server_exe).replace("'", "''"))
+                result = subprocess.run(
+                    ["powershell.exe", "-NoProfile", "-NonInteractive", "-Command", command],
+                    capture_output=True,
+                    text=True,
+                    timeout=15,
+                    check=False,
                 )
+                if result.returncode == 0:
+                    logging.info("Servidor local detenido (PID %s).", pid)
+                else:
+                    logging.error(
+                        "No se pudo detener llama-server (PID %s): %s",
+                        pid,
+                        result.stderr.strip() or result.stdout.strip(),
+                    )
 
-        if process is not None:
-            try:
-                process.wait(timeout=10)
-            except subprocess.TimeoutExpired:
-                process.terminate()
+            if process is not None:
                 try:
-                    process.wait(timeout=5)
+                    process.wait(timeout=10)
                 except subprocess.TimeoutExpired:
-                    process.kill()
+                    process.terminate()
+                    try:
+                        process.wait(timeout=5)
+                    except subprocess.TimeoutExpired:
+                        process.kill()
+        finally:
+            self._gpu_lease.release()
 
     def watch_idle(self, server: ThreadingHTTPServer, owner_pid: int | None) -> None:
         while not self._shutdown.wait(1):
@@ -444,6 +608,7 @@ class BackendManager:
 
             should_stop = False
             with self._condition:
+                self._expire_resource_handoff_locked()
                 idle = (
                     self._process is not None
                     and self._owned_server_pid is not None
@@ -472,7 +637,22 @@ class BackendManager:
 
     def close(self) -> None:
         self._shutdown.set()
-        self._stop_owned_backend()
+        # Espera a que termine cualquier arranque/parada en curso para no
+        # dejar un llama-server huérfano ocupando el puerto 8080.
+        deadline = time.monotonic() + max(10.0, min(float(self.startup_timeout), 60.0))
+        with self._condition:
+            while self._starting or self._stopping:
+                remaining = deadline - time.monotonic()
+                if remaining <= 0:
+                    break
+                self._condition.wait(timeout=min(0.5, remaining))
+            self._stopping = True
+        try:
+            self._stop_owned_backend()
+        finally:
+            with self._condition:
+                self._stopping = False
+                self._condition.notify_all()
 
 
 def _process_is_alive(pid: int) -> bool:
@@ -537,6 +717,30 @@ class ProxyHandler(BaseHTTPRequestHandler):
             self.manager._shutdown.set()
             return
         parsed = urlsplit(self.path)
+        if parsed.path.rstrip("/") == "/_handoff":
+            wait = ("wait=1" in (parsed.query or "").lower())
+            status, payload = self.manager.sleep_backend(wait=wait, hold=True)
+            body = json.dumps(payload, ensure_ascii=False).encode("utf-8")
+            self._respond(status, body)
+            return
+        if parsed.path.rstrip("/") in {"/_release", "/_handoff/release"}:
+            payload = self.manager.release_handoff()
+            body = json.dumps(payload, ensure_ascii=False).encode("utf-8")
+            self._respond(200, body)
+            return
+        if parsed.path.rstrip("/") == "/_resume":
+            try:
+                payload = self.manager.resume_backend()
+            except (OSError, RuntimeError, subprocess.SubprocessError) as error:
+                body = json.dumps(
+                    {"status": "reload_failed", "backend_running": False, "message": str(error)},
+                    ensure_ascii=False,
+                ).encode("utf-8")
+                self._respond(503, body)
+            else:
+                body = json.dumps(payload, ensure_ascii=False).encode("utf-8")
+                self._respond(200, body)
+            return
         if parsed.path.rstrip("/") in {"/_sleep", "/_unload"}:
             wait = ("wait=1" in (parsed.query or "").lower())
             status, payload = self.manager.sleep_backend(wait=wait)
@@ -600,6 +804,14 @@ class ProxyHandler(BaseHTTPRequestHandler):
                             break
                         self.wfile.write(chunk)
                         self.wfile.flush()
+        except ResourceHandoffActive as error:
+            self._respond(
+                503,
+                json.dumps(
+                    {"error": {"message": str(error), "type": "resource_handoff"}},
+                    ensure_ascii=False,
+                ).encode("utf-8"),
+            )
         except ConnectionError:
             logging.info("El cliente cerró la conexión durante la respuesta.")
         except Exception as error:

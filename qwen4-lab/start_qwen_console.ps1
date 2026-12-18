@@ -1,8 +1,10 @@
 $ErrorActionPreference = "Stop"
 
+. (Join-Path (Split-Path -Parent $PSScriptRoot) "paths.ps1")
+
 $proxyScript = Join-Path $PSScriptRoot "opencode_proxy.py"
 $serverScript = Join-Path $PSScriptRoot "run_server.ps1"
-$serverExe = "C:\llm\llama.cpp\b13146\llama-server.exe"
+$serverExe = $MachinePaths.llama_server_exe
 $pythonCommand = Get-Command python.exe -ErrorAction Stop | Select-Object -First 1
 $python = $pythonCommand.Source
 $proxyPort = 8082

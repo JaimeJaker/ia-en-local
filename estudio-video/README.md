@@ -5,8 +5,9 @@ infográficos animados como la **Parte 4** del laboratorio de densidades, sin
 servicios externos.
 
 La narración se graba aparte; el sistema transcribe, calcula los tiempos y
-genera una escena Manim que se renderiza con el entorno compartido de
-`C:\Users\JaimeJaker\Documents\videos\.pytools`.
+genera una escena Manim con el entorno configurado en `paths.local.json` o
+`IA_MANIM_VENV`. Los proyectos copiados fuera del repositorio pueden usar
+`IA_MANIM_VENV` y `IA_MANIM_TOOLS_ROOT`.
 
 ## Estructura
 
@@ -34,7 +35,11 @@ estudio-video/
 ## Inicio rápido (ruta recomendada)
 
 ```powershell
-$py = "C:\Users\JaimeJaker\Documents\videos\.pytools\venv\Scripts\python.exe"
+$repo = $env:IA_LOCAL_ROOT
+if (-not $repo) { throw "Configura IA_LOCAL_ROOT con la ruta del repositorio." }
+$paths = Get-Content (Join-Path $repo "paths.local.json") -Raw | ConvertFrom-Json
+$env:IA_MANIM_VENV = $paths.venv_manim
+$py = Join-Path $env:IA_MANIM_VENV "Scripts\python.exe"
 $env:PYTHONUTF8 = "1"
 
 # 1. Crear proyecto con el audio
@@ -64,6 +69,12 @@ powershell -ExecutionPolicy Bypass -File "F:\IA en local\estudio-video\herramien
 powershell -ExecutionPolicy Bypass -File .\render.ps1 -Escena Video -Calidad h -Salida "Parte 5.mp4"
 & $py "F:\IA en local\estudio-video\herramientas\verificar_mp4.py" "Parte 5.mp4"
 ```
+
+Las dependencias Python para Python 3.13 se declaran en
+`estudio-video/requirements.txt`; FFmpeg/TinyTeX siguen siendo herramientas
+externas. Los scripts dentro del repositorio leen `venv_manim`; al copiar un
+proyecto fuera del repositorio, establece también `IA_MANIM_TOOLS_ROOT` si
+necesitas TinyTeX.
 
 ## Ruta de respaldo (edición manual)
 

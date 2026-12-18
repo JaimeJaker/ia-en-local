@@ -5,7 +5,14 @@ param(
 )
 
 $ErrorActionPreference = "Stop"
-$py = "C:\Users\JaimeJaker\Documents\videos\.pytools\venv\Scripts\python.exe"
+$RepoRoot = Split-Path -Parent (Split-Path -Parent $PSScriptRoot)
+. (Join-Path $RepoRoot 'paths.ps1')
+$ManimVenv = if ($env:IA_MANIM_VENV) { $env:IA_MANIM_VENV } else { $MachinePaths.venv_manim }
+if (-not $ManimVenv) {
+    Write-Error "Configura venv_manim en paths.local.json o IA_MANIM_VENV."
+    exit 1
+}
+$py = Join-Path $ManimVenv 'Scripts\python.exe'
 if (-not (Test-Path $py)) { Write-Error "Venv no encontrado: $py"; exit 1 }
 if (-not (Test-Path $Video)) { Write-Error "No existe el video: $Video"; exit 1 }
 

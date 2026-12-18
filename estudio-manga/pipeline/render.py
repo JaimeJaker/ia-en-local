@@ -14,6 +14,8 @@ Uso:
 """
 import argparse
 import hashlib
+import json
+import math
 import os
 import subprocess
 import sys
@@ -24,7 +26,50 @@ sys.path.insert(0, os.path.join(
 from comun import (cargar_json, cargar_proyecto, correr_ffmpeg, dirs,
                    ffmpeg, slug)
 
+sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.dirname(
+    os.path.abspath(__file__)))))
+from compartido.qa import check_video
+from compartido.workflow import make_render_report, validate_timeline
+
 PRESETS = [(100, 0), (-100, 0), (0, 80), (0, -80), (60, 45), (-60, -45)]
+_FILE_FINGERPRINTS = {}
+
+
+def _file_fingerprint(path):
+    stat = os.stat(path)
+    key = (os.path.abspath(path), stat.st_size, stat.st_mtime_ns)
+    if key not in _FILE_FINGERPRINTS:
+        digest = hashlib.sha256()
+        with open(path, "rb") as handle:
+            for block in iter(lambda: handle.read(1024 * 1024), b""):
+                digest.update(block)
+        _FILE_FINGERPRINTS[key] = digest.hexdigest()
+    return {"path": key[0], "size": stat.st_size, "mtime_ns": stat.st_mtime_ns,
+            "sha256": _FILE_FINGERPRINTS[key]}
+
+
+def _render_signature(shot, idx, src, fg_src, meta, W, H, fg_ancho, fps, cfg):
+    sources = {"background": _file_fingerprint(src)}
+    if os.path.abspath(fg_src) != os.path.abspath(src):
+        sources["foreground"] = _file_fingerprint(fg_src)
+    payload = {
+        "shot": shot,
+        "index": idx,
+        "sources": sources,
+        "panel_meta": meta.get(shot["panel"]),
+        "dimensions": [W, H, fg_ancho],
+        "fps": fps,
+        "crf": cfg["crf"],
+        "preset": cfg["preset"],
+    }
+    return hashlib.sha256(json.dumps(payload, sort_keys=True, ensure_ascii=False).encode("utf-8")).hexdigest()
+
+
+def _write_cache_signature(path, signature):
+    temporary = path + ".tmp"
+    with open(temporary, "w", encoding="utf-8") as handle:
+        json.dump({"signature": signature}, handle)
+    os.replace(temporary, path)
 
 
 def kb_params(pid, idx, meta, H):
@@ -39,23 +84,62 @@ def kb_params(pid, idx, meta, H):
 
 
 def build_shots(timeline, meta):
-    shots = [{"panel": "_titulo", "start": 0.0, "end": timeline["titulo"]}]
-    lineas = timeline["lineas"]
+    try:
+        titulo = float(timeline["titulo"])
+        cierre = float(timeline["cierre"])
+        total = float(timeline["total"])
+    except (KeyError, TypeError, ValueError):
+        raise SystemExit("La timeline debe incluir titulo, cierre y total numéricos.")
+    if (not all(map(math.isfinite, (titulo, cierre, total)))
+            or titulo < 0 or cierre < 0 or total <= 0 or titulo + cierre > total):
+        raise SystemExit("La timeline tiene duraciones de título/cierre inválidas.")
+    lineas = timeline.get("lineas")
+    if not isinstance(lineas, list) or not lineas:
+        raise SystemExit("La timeline debe contener al menos una línea narrada.")
+
+    shots = [{"panel": "_titulo", "start": 0.0, "end": titulo}] if titulo > 0 else []
+    previous_end = titulo
     for i, ln in enumerate(lineas):
-        ids = ln["paneles"]
+        if not isinstance(ln, dict):
+            raise SystemExit(f"La línea {i + 1} de la timeline no es un objeto.")
+        if not isinstance(ln.get("id"), str) or not ln["id"]:
+            raise SystemExit(f"La línea {i + 1} no tiene un ID válido.")
+        try:
+            start = float(ln["inicio"])
+            end = float(ln["fin"])
+        except (KeyError, TypeError, ValueError):
+            raise SystemExit(f"La línea {ln.get('id', i + 1)} no tiene tiempos válidos.")
+        ids = ln.get("paneles")
+        if (not math.isfinite(start) or not math.isfinite(end)
+                or start < previous_end or end <= start or end > total - cierre):
+            raise SystemExit(f"La línea {ln.get('id', i + 1)} tiene tiempos inválidos.")
+        if (not isinstance(ids, list) or not 1 <= len(ids) <= 2
+                or any(not isinstance(pid, str) or not pid for pid in ids)):
+            raise SystemExit(f"La línea {ln.get('id', i + 1)} debe referenciar 1 o 2 paneles.")
         n = len(ids)
-        span = ln["fin"] - ln["inicio"]
+        span = end - start
         for k, pid in enumerate(ids):
             if pid not in meta:
                 raise SystemExit(f"Panel inexistente {pid} en {ln['id']}")
-            s = ln["inicio"] + k * span / n
-            e = ln["inicio"] + (k + 1) * span / n
+            s = start + k * span / n
+            e = start + (k + 1) * span / n
             if k == n - 1:
-                e = lineas[i + 1]["inicio"] if i + 1 < len(lineas) \
-                    else timeline["total"] - timeline["cierre"]
+                if i + 1 < len(lineas):
+                    next_line = lineas[i + 1]
+                    if not isinstance(next_line, dict):
+                        raise SystemExit(f"La línea {i + 2} de la timeline no es un objeto.")
+                    try:
+                        e = float(next_line["inicio"])
+                    except (KeyError, TypeError, ValueError):
+                        raise SystemExit(
+                            f"La línea {next_line.get('id', i + 2)} no tiene inicio válido."
+                        )
+                else:
+                    e = total - cierre
             shots.append({"panel": pid, "start": round(s, 3), "end": round(e, 3)})
-    shots.append({"panel": "_cierre", "start": timeline["total"] - timeline["cierre"],
-                  "end": timeline["total"]})
+        previous_end = end
+    if cierre > 0:
+        shots.append({"panel": "_cierre", "start": total - cierre, "end": total})
     return shots
 
 
@@ -66,8 +150,19 @@ def render_shot(shot, idx, d, meta, W, H, fg_ancho, fps, cfg):
     src = os.path.join(d["bg"], pid + ".png")
     fg_src = src if pid.startswith("_") else os.path.join(d["fg"], pid + ".png")
     out = os.path.join(d["shots"], f"shot_{idx:03d}.mp4")
-    if os.path.exists(out) and os.path.getsize(out) > 10000:
+    signature = _render_signature(shot, idx, src, fg_src, meta, W, H, fg_ancho, fps, cfg)
+    cache_file = out + ".cache.json"
+    try:
+        with open(cache_file, encoding="utf-8") as handle:
+            cached = json.load(handle).get("signature")
+    except (OSError, ValueError, AttributeError):
+        cached = None
+    if os.path.exists(out) and os.path.getsize(out) > 10000 and cached == signature:
         return out
+    try:
+        os.remove(cache_file)
+    except FileNotFoundError:
+        pass
     W2, H2 = 2 * W, 2 * H
     t = max(dur, 0.1)
     x0, y0 = (W2 - W) // 2, (H2 - H) // 2
@@ -86,6 +181,7 @@ def render_shot(shot, idx, d, meta, W, H, fg_ancho, fps, cfg):
                    "-r", str(fps), "-c:v", "libx264", "-crf", str(cfg["crf"]),
                    "-preset", str(cfg["preset"]), "-pix_fmt", "yuv420p",
                    "-an", out], f"shot {idx}")
+    _write_cache_signature(cache_file, signature)
     print(f"  shot {idx:03d}  {pid}  {dur:.2f}s")
     return out
 
@@ -165,6 +261,9 @@ def main():
     fps = args.fps or int(cfg["fps"])
 
     timeline = cargar_json(os.path.join(d["build"], "timeline.json"))
+    timeline_errors = validate_timeline(timeline)
+    if timeline_errors:
+        raise SystemExit("Timeline inválida:\n  - " + "\n  - ".join(timeline_errors))
     meta = cargar_json(os.path.join(d["build"], "paneles_meta.json"))
     nombre = args.salida or slug(cfg)
 
@@ -197,7 +296,7 @@ def main():
                 musica_db = -22
             musica_db = max(-60.0, min(0.0, musica_db))
             filter_complex = (
-                f"[2:a]volume={musica_db:.1f}dB,aloop=loop=-1:size=2e9[bg];"
+                f"[2:a]volume={musica_db:.1f}dB[bg];"
                 "[bg][1:a]sidechaincompress="
                 "threshold=0.03:ratio=8:attack=30:release=500[music_duck];"
                 "[1:a][music_duck]amix=inputs=2:duration=shortest:"
@@ -219,23 +318,53 @@ def main():
                        "-b:a", "192k", "-shortest", "-movflags", "+faststart",
                        final], "mux")
     print("Vídeo:", final)
-
     ass, srt = escribir_subs(timeline, d, nombre, esc)
-    print("Subtítulos:", ass)
-
+    delivery = final
     if args.burn:
         probe = subprocess.run([ffmpeg(), "-hide_banner", "-filters"],
-                               capture_output=True, text=True).stdout
-        if "subtitles" in probe:
+                               capture_output=True, text=True, timeout=15, check=False, shell=False)
+        if probe.returncode == 0 and "subtitles" in (probe.stdout + probe.stderr):
             quemado = os.path.join(d["final"], nombre + "_subtitled.mp4")
-            vf = srt.replace("\\", "/").replace(":", "\\:")
+            vf = srt.replace("\\", "/").replace(":", "\\:").replace("'", "\\'").replace(",", "\\,")
             correr_ffmpeg(["-i", final, "-vf", f"subtitles=filename='{vf}'",
                            "-c:v", "libx264", "-crf", str(cfg["crf"]),
                            "-preset", str(cfg["preset"]), "-c:a", "copy",
                            quemado], "burn")
+            delivery = quemado
             print("Quemado:", quemado)
         else:
             print("AVISO: este ffmpeg no trae libass; subtítulos solo como archivo.")
+    metadata, findings = check_video(
+        delivery,
+        width=int(W),
+        height=int(H),
+        fps=fps,
+        require_audio=True,
+        expected_duration=float(timeline["total"]),
+        duration_tolerance=1 / max(1, fps),
+    )
+    report = make_render_report(
+        delivery,
+        duration=metadata["duration"],
+        width=metadata["width"],
+        height=metadata["height"],
+        fps=metadata["fps"],
+        has_audio=metadata["has_audio"],
+        findings=findings,
+    )
+    report_path = os.path.join(d["final"], nombre + "_render_report.json")
+    with open(report_path, "w", encoding="utf-8") as handle:
+        json.dump(report, handle, ensure_ascii=False, indent=2)
+    print("Informe:", report_path)
+    if findings:
+        print("HALLAZGOS DE QA:")
+        for finding in findings:
+            print("  - " + finding)
+    else:
+        print("QA: aprobado")
+    print("Subtítulos:", ass)
+    if findings:
+        raise SystemExit(1)
 
 
 if __name__ == "__main__":

@@ -1,0 +1,4 @@
+# Dependencias opcionales del análisis visual.
+# Pillow solo se usa para la deduplicación perceptual de fotogramas: si falta,
+# el servidor sigue funcionando y `video_setup` lo indica.
+Pillow==13.0.0

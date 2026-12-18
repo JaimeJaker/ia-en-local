@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import inspect
+import json
 import os
 import tempfile
 import unittest
@@ -13,6 +14,8 @@ import torch
 from gradio.helpers import special_args
 
 import app
+
+ROOT = Path(__file__).resolve().parent
 
 
 class DummyTTS:
@@ -36,6 +39,16 @@ class SegmentedRenderTests(unittest.TestCase):
         app._GENERATION_ACTIVE.clear()
         app._GENERATION_QUEUED.clear()
         app._set_generation_progress(0, "", visible=False)
+
+    def test_ui_exposes_automatic_emotion_preview(self):
+        source = (ROOT / "app.py").read_text(encoding="utf-8")
+        self.assertIn("Detectar emociones automáticamente", source)
+        self.assertIn("Analizar emociones (solo vista previa)", source)
+        self.assertIn("La generación automática siempre libera ambos modelos por turnos", source)
+        self.assertIn("esta opción solo afecta al análisis de vista previa", source)
+        self.assertIn("fn=analyze_text_for_ui", source)
+        self.assertIn('choices=["Automático", *EMOTIONS]', source)
+        self.assertIn('choices=["Automático", "Libre"', source)
 
     def test_sampling_progress_does_not_hide_cancel_feedback(self):
         for function in (app.generate_speech, app.generate_advanced_speech, app.generate_comparison):
@@ -93,28 +106,83 @@ class SegmentedRenderTests(unittest.TestCase):
 
         self.assertIn(str(app.OUTPUT_DIR), folder_component["props"]["value"])
 
-    def test_director_panel_is_removed_and_auto_analysis_is_off(self):
+    def test_generation_controls_are_available_in_a_collapsible_sidebar(self):
+        controls = next(
+            item for item in app.demo.config["components"]
+            if item.get("props", {}).get("elem_id") == "tts-side"
+        )
+
+        self.assertEqual(controls["type"], "accordion")
+        self.assertEqual(controls["props"]["label"], "Controles de generación")
+
+    def test_compact_generation_controls_use_a_collapsible_sidebar_rail(self):
+        responsive_script = next(
+            item["js"] for item in app.demo.config["dependencies"]
+            if item.get("js") and 'panel.classList.toggle("compact"' in item["js"]
+        )
+
+        self.assertIn('panel.classList.toggle("expanded"', responsive_script)
+        self.assertIn('"controls-compact"', responsive_script)
+        self.assertIn("content.scrollHeight + toggle.offsetHeight + 24", responsive_script)
+        self.assertIn("#tts-side.compact:not(.expanded)", app.STUDIO_CSS)
+        self.assertIn("flex-wrap: nowrap !important", app.STUDIO_CSS)
+        self.assertIn("inset: 0 0 0 auto !important", app.STUDIO_CSS)
+        self.assertIn("padding-right: 72px !important", app.STUDIO_CSS)
+        self.assertIn("#tts-side > button.label-wrap::before", app.STUDIO_CSS)
+
+    def test_audio_player_uses_supported_file_playback_configuration(self):
+        player = next(
+            item for item in app.demo.config["components"]
+            if item.get("props", {}).get("elem_id") == "audio-output"
+        )
+
+        self.assertEqual(player["props"]["type"], "filepath")
+        self.assertEqual(player["props"]["format"], "wav")
+        self.assertTrue(player["props"]["waveform_options"]["show_recording_waveform"])
+
+    def test_profile_editor_clamps_speeds_to_natural_minimum(self):
+        speed_spec = next(spec for spec in app.PROFILE_CONTROL_SPECS if spec[0] == "speed")
+        self.assertEqual(speed_spec[2], 1.0)
+        self.assertEqual(
+            app._profile_values({"Triste": {"speed": 0.8}}, "Triste")["speed"],
+            1.0,
+        )
+
+    def test_trim_edge_silence_keeps_pauses_inside_the_utterance(self):
+        np = __import__("numpy")
+        speech = np.full(200, 0.1, dtype=np.float32)
+        silence = np.zeros(200, dtype=np.float32)
+        audio = np.concatenate([
+            np.zeros(300, dtype=np.float32),
+            speech,
+            silence,
+            speech,
+            np.zeros(300, dtype=np.float32),
+        ])
+
+        trimmed = app._trim_edge_silence(audio, sample_rate=1000)
+
+        self.assertEqual(len(trimmed), 760)
+        self.assertTrue(np.all(trimmed[280:480] == 0))
+
+    def test_director_preview_and_auto_analysis_are_available(self):
         config = app.demo.config
-        self.assertFalse(
+        self.assertTrue(
             any(
-                "Director de narración local (Qwen / API compatible)"
+                "Detectar emociones automáticamente"
                 in str(component.get("props", {}))
                 for component in config["components"]
             )
         )
-        self.assertFalse(
-            any(
-                dependency.get("api_name") == "analyze_text_for_ui"
-                for dependency in config["dependencies"]
-            )
-        )
+        source = (ROOT / "app.py").read_text(encoding="utf-8")
+        self.assertIn("Analizar emociones (solo vista previa)", source)
         generation_event = next(
             dependency for dependency in config["dependencies"]
             if dependency.get("api_name") == "generate_advanced_speech"
         )
         auto_analysis_state = app.demo.blocks[generation_event["inputs"][17]]
-        self.assertIsInstance(auto_analysis_state, app.gr.State)
-        self.assertIs(auto_analysis_state.value, False)
+        self.assertIsInstance(auto_analysis_state, app.gr.Checkbox)
+        self.assertIs(auto_analysis_state.value, bool(app.PREFERENCES.get("director_enabled", False)))
 
     def test_segment_progress_reports_percent_and_leaves_room_for_wav_save(self):
         updates = []
@@ -257,7 +325,7 @@ class SegmentedRenderTests(unittest.TestCase):
             for profile in app.PROFILE_DEFAULTS.values()
             for key, _, _, _, _ in app.PROFILE_CONTROL_SPECS
         ]
-        values[0] = 0.88
+        values[0] = 1.08
         values[1] = 0.81
         original_preferences = dict(app.PREFERENCES)
 
@@ -266,7 +334,7 @@ class SegmentedRenderTests(unittest.TestCase):
                 message = app.save_profile_editor(*values)
 
             saved = save.call_args.args[1]
-            self.assertEqual(saved["profiles"]["Neutral"]["speed"], 0.88)
+            self.assertEqual(saved["profiles"]["Neutral"]["speed"], 1.08)
             self.assertEqual(saved["profiles"]["Neutral"]["exaggeration"], 0.81)
             self.assertIn("Perfiles guardados", message)
         finally:
@@ -300,6 +368,163 @@ class SegmentedRenderTests(unittest.TestCase):
         self.assertEqual(save_audio.call_args.args[2], "Mi_historia")
         self.assertEqual(result[0], fake_audio_path)
         self.assertIn("Mi_historia_20261213.wav", result[1])
+
+    def test_automatic_profile_and_style_activate_qwen_director(self):
+        segments = [{"text": "Hola.", "emotion": "Neutral", "speed": 1.0, "intensity": 1.0}]
+        fake_audio_path = str(Path(app.OUTPUT_DIR) / "Mi_historia.wav")
+        with patch.object(app, "_persist_ui_preferences", return_value={"seed": None}), patch.object(
+            app, "_segments_for_generation", return_value=(segments, True)
+        ) as segment_request, patch.object(
+            app, "_get_model", return_value=(DummyTTS(), "cpu", "CPU simulado")
+        ), patch.object(
+            app, "_render_narration_segments", return_value=(__import__("numpy").zeros(16, dtype="float32"), False, 1)
+        ), patch.object(
+            app, "_save_audio", return_value=fake_audio_path
+        ), patch.object(
+            app, "_release_model"
+        ), patch.object(
+            app, "_handoff_qwen_proxy", return_value=(True, "asleep")
+        ), patch.object(
+            app, "_resume_qwen_proxy", return_value=(True, "awake")
+        ):
+            app.generate_advanced_speech(
+                "Hola.", "Mi historia.wav", "Voz integrada", "Automático", 0.65, "Automático",
+                "CPU", 1.0, 0.5, 0.5, 0.8, 2.0, 0.05, 1.0, "",
+                "Normal", 0.22, False, "http://127.0.0.1:8082/v1/chat/completions",
+                "qwen4", True, True, "", None,
+                *[
+                    profile[key]
+                    for profile in app.PROFILE_DEFAULTS.values()
+                    for key, _, _, _, _ in app.PROFILE_CONTROL_SPECS
+                ],
+            )
+
+        self.assertTrue(segment_request.call_args.args[2])
+
+    def test_automatic_generation_hands_resources_from_qwen_to_chatterbox_and_back(self):
+        events = []
+        segments = [{"text": "Hola.", "emotion": "Neutral", "speed": 1.0, "intensity": 1.0}]
+        fake_audio_path = str(Path(app.OUTPUT_DIR) / "Mi_historia.wav")
+
+        def segment_request(*args, **kwargs):
+            events.append("analyze_qwen")
+            return segments, True
+
+        def release_model():
+            events.append("release_chatterbox")
+
+        def get_model(*args, **kwargs):
+            events.append("load_chatterbox")
+            return DummyTTS(), "cpu", "CPU simulado"
+
+        def render(*args, **kwargs):
+            events.append("synthesize")
+            return __import__("numpy").zeros(16, dtype="float32"), False, 1
+
+        def save_audio(*args, **kwargs):
+            events.append("save_audio")
+            return fake_audio_path
+
+        def handoff():
+            events.append("handoff_qwen")
+            return True, "asleep"
+
+        def resume():
+            events.append("reload_qwen")
+            return True, "awake"
+
+        with patch.object(app, "_persist_ui_preferences", return_value={"seed": None}), patch.object(
+            app, "_segments_for_generation", side_effect=segment_request
+        ), patch.object(
+            app, "_release_model", side_effect=release_model
+        ), patch.object(
+            app, "_handoff_qwen_proxy", side_effect=handoff
+        ), patch.object(
+            app, "_get_model", side_effect=get_model
+        ), patch.object(
+            app, "_render_narration_segments", side_effect=render
+        ), patch.object(
+            app, "_save_audio", side_effect=save_audio
+        ), patch.object(
+            app, "_resume_qwen_proxy", side_effect=resume
+        ):
+            result = app.generate_advanced_speech(
+                "Hola.", "Mi historia.wav", "Voz integrada", "Automático", 0.65, "Automático",
+                "CPU", 1.0, 0.5, 0.5, 0.8, 2.0, 0.05, 1.0, "",
+                "Normal", 0.22, False, "http://127.0.0.1:8082/v1/chat/completions",
+                "qwen4", True, True, "", None,
+                *[
+                    profile[key]
+                    for profile in app.PROFILE_DEFAULTS.values()
+                    for key, _, _, _, _ in app.PROFILE_CONTROL_SPECS
+                ],
+            )
+
+        self.assertEqual(
+            events,
+            [
+                "release_chatterbox",
+                "analyze_qwen",
+                "handoff_qwen",
+                "load_chatterbox",
+                "synthesize",
+                "save_audio",
+                "release_chatterbox",
+                "reload_qwen",
+            ],
+        )
+        self.assertEqual(result[0], fake_audio_path)
+        self.assertIn("Qwen se recargó", result[1])
+
+    def test_automatic_generation_does_not_synthesize_without_confirmed_handoff(self):
+        segments = [{"text": "Hola.", "emotion": "Neutral", "speed": 1.0, "intensity": 1.0}]
+        with patch.object(app, "_persist_ui_preferences", return_value={"seed": None}), patch.object(
+            app, "_segments_for_generation", return_value=(segments, True)
+        ), patch.object(
+            app, "_release_model"
+        ), patch.object(
+            app, "_handoff_qwen_proxy", return_value=(False, "backend externo")
+        ), patch.object(
+            app, "_get_model"
+        ) as load_model:
+            with self.assertRaisesRegex(app.gr.Error, "backend externo"):
+                app.generate_advanced_speech(
+                    "Hola.", "Mi historia.wav", "Voz integrada", "Automático", 0.65, "Automático",
+                    "CPU", 1.0, 0.5, 0.5, 0.8, 2.0, 0.05, 1.0, "",
+                    "Normal", 0.22, False, "http://127.0.0.1:8082/v1/chat/completions",
+                    "qwen4", True, True, "", None,
+                    *[
+                        profile[key]
+                        for profile in app.PROFILE_DEFAULTS.values()
+                        for key, _, _, _, _ in app.PROFILE_CONTROL_SPECS
+                    ],
+                )
+
+        load_model.assert_not_called()
+
+    def test_auto_director_keeps_distinct_emotions_for_narration_segments(self):
+        source_segments = [
+            {"text": "¡Qué alegría!", "emotion": "Feliz", "intensity": 0.8},
+            {"text": "No volverá...", "emotion": "Triste", "intensity": 0.6},
+        ]
+        with patch.object(app, "analyze_with_director", return_value=source_segments) as analyze:
+            segments, used_director = app._segments_for_generation(
+                "¡Qué alegría!No volverá...", "", True,
+                "http://127.0.0.1:8082/v1/chat/completions", "qwen4", True,
+                "Neutral", 1.0, 1.0, 0.5, 0.5, 0.8, "Normal", 0.22,
+            )
+
+        self.assertTrue(used_director)
+        analyze.assert_called_once()
+        self.assertEqual([item["emotion"] for item in segments], ["Feliz", "Triste"])
+        self.assertEqual(
+            [item["speed"] for item in segments],
+            [
+                app._profile_values(app.PREFERENCES.get("profiles", {}), "Feliz")["speed"],
+                app._profile_values(app.PREFERENCES.get("profiles", {}), "Triste")["speed"],
+            ],
+        )
+        app._DIRECTOR_WAS_USED.clear()
 
     def test_output_name_is_safe_and_requires_nonempty_name(self):
         self.assertEqual(app._safe_output_name("  Mi historia.wav "), "Mi_historia")
@@ -384,10 +609,11 @@ class SegmentedRenderTests(unittest.TestCase):
                 encoding="utf-8",
             )
             text, segments_json, preview = app.import_external_manga_script(str(path))
-        self.assertIn("Hola.", text)
+        self.assertEqual(text, "Hola.\nEstoy aquí.")
         self.assertIn("Ana", preview)
         self.assertIn("Narrador", preview)
-        self.assertIn('"segments"', segments_json)
+        parsed = app.parse_segments_json(segments_json, text)
+        self.assertEqual([item["speaker"] for item in parsed], ["Ana", "Narrador"])
 
     def test_sleep_proxy_helper_handles_success_and_failure(self):
         class Response:
@@ -403,6 +629,38 @@ class SegmentedRenderTests(unittest.TestCase):
 
         self.assertTrue(slept)
         self.assertEqual(status, "asleep")
+
+    def test_qwen_handoff_helpers_require_unloaded_and_reloaded_states(self):
+        class Response:
+            def __init__(self, payload):
+                self.payload = payload
+            def __enter__(self): return self
+            def __exit__(self, *_args): return False
+            def read(self): return json.dumps(self.payload).encode("utf-8")
+
+        opener = MagicMock()
+        opener.open.side_effect = [
+            Response({
+                "status": "asleep",
+                "backend_running": False,
+                "resource_handoff": True,
+            }),
+            Response({
+                "status": "awake",
+                "backend_running": True,
+                "resource_handoff": False,
+            }),
+        ]
+        with patch.object(app.urllib.request, "build_opener", return_value=opener):
+            handed_off, handoff_status = app._handoff_qwen_proxy()
+            resumed, resume_status = app._resume_qwen_proxy(timeout=2)
+
+        self.assertTrue(handed_off)
+        self.assertEqual(handoff_status, "asleep")
+        self.assertTrue(resumed)
+        self.assertEqual(resume_status, "awake")
+        self.assertIn("/_handoff?wait=1", opener.open.call_args_list[0].args[0].full_url)
+        self.assertIn("/_resume", opener.open.call_args_list[1].args[0].full_url)
 
     def test_auto_device_after_director_sleeps_proxy_and_uses_cuda_when_vram_frees(self):
         model = DummyTTS()
@@ -422,7 +680,9 @@ class SegmentedRenderTests(unittest.TestCase):
                 app, "_sleep_qwen_proxy", return_value=(True, "asleep")
             ) as sleep_proxy, patch.object(
                 app, "_load_latam_model", return_value=model
-            ) as load_model, patch.object(app, "_MODEL", None), patch.object(app, "_MODEL_DEVICE", None):
+            ) as load_model, patch.object(app._GPU_LEASE, "acquire"), patch.object(
+                app, "_MODEL", None
+            ), patch.object(app, "_MODEL_DEVICE", None):
                 loaded, device, reason = app._get_model(
                     preferred_device=preferred,
                     avoid_gpu_overlap=True,
@@ -434,6 +694,20 @@ class SegmentedRenderTests(unittest.TestCase):
             self.assertIn("Proxy Qwen detenido", reason)
         finally:
             app._DIRECTOR_WAS_USED.clear()
+
+    def test_cuda_load_falls_back_to_cpu_when_shared_gpu_is_reserved(self):
+        model = DummyTTS()
+        with patch.object(app, "_device_choice", return_value=("cuda", "GPU lista")), patch.object(
+            app._GPU_LEASE, "acquire", side_effect=app.ResourceBusy("GPU reservada por Qwen.")
+        ), patch.object(app, "_load_latam_model", return_value=model) as load_model, patch.object(
+            app, "_MODEL", None
+        ), patch.object(app, "_MODEL_DEVICE", None):
+            loaded, device, reason = app._get_model()
+
+        load_model.assert_called_once_with("cpu")
+        self.assertIs(loaded, model)
+        self.assertEqual(device, "cpu")
+        self.assertIn("GPU reservada por Qwen", reason)
 
     def test_browser_lifecycle_does_not_stop_on_tab_visibility_change(self):
         self.assertNotIn("visibilitychange", app.BROWSER_LIFECYCLE_HEAD)

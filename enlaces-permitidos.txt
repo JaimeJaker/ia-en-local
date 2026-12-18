@@ -1,0 +1,17 @@
+# Enlaces que Qwen puede abrir con webfetch.
+#
+# - Escribe una URL o un patron por linea.
+# - El asterisco (*) significa "cualquier texto".
+# - Las lineas que empiezan por # se ignoran.
+# - websearch (busqueda abierta en internet) queda SIEMPRE bloqueado.
+# - Para permitir solo una pagina exacta, pon su URL sin asterisco, por ejemplo:
+#     https://www.remotion.dev/docs/audio
+#   Para permitir una pagina y sus subpaginas, usa asterisco al final:
+#     https://www.remotion.dev/docs/*
+#
+# Despues de cambiar esta lista ejecuta:
+#   python "F:\IA en local\configurar_navegacion_qwen.py"
+
+# Pagina oficial de Remotion (docs, API, guias, etc.)
+https://www.remotion.dev/*
+https://remotion.dev/*

@@ -1,4 +1,4 @@
-# Arranca el proxy local y la app de escritorio. El proxy carga Qwen con la
+﻿# Arranca el proxy local y la app de escritorio. El proxy carga Qwen con la
 # primera peticion y lo apaga tras -IdleSeconds sin actividad.
 param(
   [string]$OpenCode = "$env:LOCALAPPDATA\Programs\ai.opencode.desktop\OpenCode.exe",
@@ -11,9 +11,10 @@ if ($IdleSeconds -lt 1) {
   throw "-IdleSeconds debe ser mayor que cero."
 }
 $root = Split-Path -Parent $PSScriptRoot
+. (Join-Path $root "paths.ps1")
 $proxyScript = Join-Path $PSScriptRoot "opencode_proxy.py"
 $serverScript = Join-Path $PSScriptRoot "run_server.ps1"
-$serverExe = "C:\llm\llama.cpp\b13146\llama-server.exe"
+$serverExe = $MachinePaths.llama_server_exe
 $proxyPort = 8082
 $proxy = $null
 

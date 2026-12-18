@@ -3,23 +3,21 @@
 Write-Host "=== Diagnóstico de Generador de Voz ===" -ForegroundColor Cyan
 Write-Host ""
 
-$ProjectDir = 'F:\IA en local\voz-tts'
-$PythonExe = 'C:\llm\envs\voz-tts\Scripts\python.exe'
+. (Join-Path $PSScriptRoot 'voz_config.ps1')
 $AppPath = Join-Path $ProjectDir 'app.py'
-$CacheDir = 'C:\llm\cache'
 
 # Verificar existencia de archivos
 Write-Host "Verificando archivos..." -ForegroundColor Yellow
 if (Test-Path $PythonExe) { Write-Host "  [OK] Python: $PythonExe" } else { Write-Host "  [ERROR] Python no encontrado: $PythonExe" }
 if (Test-Path $AppPath) { Write-Host "  [OK] App: $AppPath" } else { Write-Host "  [ERROR] App no encontrada: $AppPath" }
 if (Test-Path "$ProjectDir\GeneradorDeVoz.exe") { Write-Host "  [OK] Ejecutable existe" } else { Write-Host "  [ERROR] Ejecutable no encontrado" }
-if (Test-Path "F:\IA en local\voz-tts\icono_voz.ico") { Write-Host "  [OK] Icono existe" } else { Write-Host "  [WARNING] Icono no encontrado (opcional)" }
+if (Test-Path (Join-Path $ProjectDir 'icono_voz.ico')) { Write-Host "  [OK] Icono existe" } else { Write-Host "  [WARNING] Icono no encontrado (opcional)" }
 
 Write-Host ""
 Write-Host "Verificando puertos..." -ForegroundColor Yellow
-$portInUse = Get-NetTCPConnection -LocalPort 7860 -ErrorAction SilentlyContinue
+$portInUse = Get-NetTCPConnection -LocalPort $ServerPort -ErrorAction SilentlyContinue
 if ($portInUse) {
-    Write-Host "  [ADVERTENCIA] Puerto 7860 ya está en uso" -ForegroundColor Yellow
+    Write-Host "  [ADVERTENCIA] Puerto $ServerPort ya está en uso" -ForegroundColor Yellow
     Write-Host "  PID: $($portInUse.OwningProcess)"
 } else {
     Write-Host "  [OK] Puerto 7860 libre"

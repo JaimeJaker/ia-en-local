@@ -1,0 +1,24 @@
+{
+  "lineas": [
+    {
+      "id": "E01",
+      "texto": "Era una noche completamente normal. Estaba trabajando tranquilamente en su computadora cuando apareció una advertencia que cambiaría todo."
+    },
+    {
+      "id": "E02",
+      "texto": "Había demasiados archivos. Fotografías, documentos, vídeos y carpetas que ni siquiera recordaba haber creado. Pero entre todos ellos encontró algo extraño: un archivo llamado NO_BORRAR."
+    },
+    {
+      "id": "E03",
+      "texto": "Movido por la curiosidad, decidió abrirlo. Lo que encontró fue una frase que no tenía ningún sentido... Si estás leyendo esto, significa que todavía lo recuerdas."
+    },
+    {
+      "id": "E04",
+      "texto": "Entonces lo recordó. Aquel archivo contenía recuerdos de una época en la que tenía un amigo con quien compartía prácticamente todo. Había olvidado aquellos momentos, pero nunca había querido perderlos."
+    },
+    {
+      "id": "E05",
+      "texto": "Finalmente liberó espacio. Eliminó cientos de archivos que ya no necesitaba. Pero aquel pequeño documento permaneció allí. Porque algunas cosas ocupan espacio en nuestro disco... y otras ocupan un lugar en nuestra memoria."
+    }
+  ]
+}

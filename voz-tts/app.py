@@ -15,6 +15,7 @@ import json
 import logging
 import os
 import re
+import sys
 import threading
 import time
 import unicodedata
@@ -24,8 +25,14 @@ import urllib.request
 from datetime import datetime
 from pathlib import Path
 
+PROJECT_ROOT = Path(__file__).resolve().parents[1]
+if str(PROJECT_ROOT) not in sys.path:
+    sys.path.insert(0, str(PROJECT_ROOT))
+from compartido.coordinator import ResourceBusy, ResourceLease
+
 from voz_config import load_config
-from tts_engine import is_cuda_oom
+from tts_engine import is_cuda_oom, select_target_device
+from ui_styles import STUDIO_CSS
 from voice_store import move_voice_to_trash, slugify_voice_name, voice_choices
 from narration import (
     EMOTIONS,
@@ -98,6 +105,7 @@ GPU_KEEP_MIN_FREE_BYTES = int(float(CONFIG["gpu_keep_min_gib"]) * 1024**3)
 
 _MODEL: ChatterboxMultilingualTTS | None = None
 _MODEL_DEVICE: str | None = None
+_GPU_LEASE = ResourceLease("voz-tts-chatterbox")
 _MODEL_LOCK = threading.RLock()
 _VOICE_LOCK = threading.RLock()
 _CANCEL_REQUESTED = threading.Event()
@@ -192,6 +200,7 @@ def _release_model() -> None:
     global _MODEL, _MODEL_DEVICE
     _MODEL = None
     _MODEL_DEVICE = None
+    _GPU_LEASE.release()
     gc.collect()
     if torch.cuda.is_available():
         torch.cuda.empty_cache()
@@ -215,33 +224,12 @@ def unload_model() -> str:
 
 def _device_choice() -> tuple[str, str]:
     """Elige dispositivo según VRAM utilizable, incluida la memoria ya ocupada."""
-    if not torch.cuda.is_available():
-        return "cpu", "CUDA no está disponible; usaré CPU."
-
-    try:
-        free_bytes, total_bytes = torch.cuda.mem_get_info()
-    except Exception as exc:
-        return "cpu", f"No pude consultar la VRAM ({exc}); usaré CPU."
-
-    free_gib = free_bytes / 1024**3
-    total_gib = total_bytes / 1024**3
-    if _MODEL is not None and _MODEL_DEVICE == "cuda":
-        if free_bytes >= GPU_KEEP_MIN_FREE_BYTES:
-            return "cuda", f"GPU con {free_gib:.1f}/{total_gib:.1f} GiB libres."
-        return "cpu", (
-            f"Quedan {free_gib:.1f} GiB libres en GPU, insuficientes para inferencia segura; "
-            "liberaré el modelo de VRAM y usaré CPU."
-        )
-
-    if free_bytes >= GPU_LOAD_MIN_FREE_BYTES:
-        try:
-            gpu_name = torch.cuda.get_device_name(0)
-        except Exception:
-            gpu_name = "GPU CUDA"
-        return "cuda", f"{gpu_name}: {free_gib:.1f}/{total_gib:.1f} GiB libres."
-    return "cpu", (
-        f"Solo hay {free_gib:.1f}/{total_gib:.1f} GiB libres en GPU "
-        f"(mínimo configurado: {GPU_LOAD_MIN_FREE_BYTES / 1024**3:.1f} GiB); usaré CPU."
+    return select_target_device(
+        torch,
+        None,
+        GPU_LOAD_MIN_FREE_BYTES / 1024**3,
+        GPU_KEEP_MIN_FREE_BYTES / 1024**3,
+        _MODEL is not None and _MODEL_DEVICE == "cuda",
     )
 
 
@@ -255,11 +243,9 @@ def _preferred_device(device_choice: str, avoid_gpu_overlap: bool) -> str | None
     return None
 
 
-def _sleep_qwen_proxy(wait: bool = True, timeout: float = 30.0) -> tuple[bool, str]:
-    """Pide al proxy local que descargue llama-server antes de usar la GPU."""
-    url = "http://127.0.0.1:8082/_sleep?wait=1" if wait else "http://127.0.0.1:8082/_sleep"
+def _request_qwen_proxy(path: str, timeout: float) -> tuple[dict | None, str]:
     request = urllib.request.Request(
-        url,
+        "http://127.0.0.1:8082" + path,
         data=b"{}",
         headers={"Content-Type": "application/json"},
         method="POST",
@@ -268,14 +254,51 @@ def _sleep_qwen_proxy(wait: bool = True, timeout: float = 30.0) -> tuple[bool, s
         opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
         with opener.open(request, timeout=timeout) as response:
             payload = json.loads(response.read().decode("utf-8"))
-            status = str(payload.get("status", "sleep"))
-            if payload.get("backend_running"):
-                return False, "Hay un backend llama-server externo aún activo."
-            return True, status
+    except urllib.error.HTTPError as exc:
+        try:
+            error_payload = json.loads(exc.read().decode("utf-8"))
+            detail = error_payload.get("hint") or error_payload.get("message") or error_payload.get("status")
+        except (AttributeError, json.JSONDecodeError, UnicodeDecodeError):
+            detail = None
+        return None, f"El proxy Qwen respondió HTTP {exc.code}: {detail or exc.reason}"
     except urllib.error.URLError as exc:
-        return False, f"El proxy Qwen no respondió: {exc.reason}"
-    except (OSError, TimeoutError, json.JSONDecodeError) as exc:
-        return False, str(exc)
+        return None, f"El proxy Qwen no respondió: {exc.reason}"
+    except (OSError, TimeoutError, json.JSONDecodeError, UnicodeDecodeError) as exc:
+        return None, str(exc)
+    if not isinstance(payload, dict):
+        return None, "El proxy Qwen devolvió una respuesta inválida."
+    return payload, ""
+
+
+def _sleep_qwen_proxy(wait: bool = True, timeout: float = 30.0) -> tuple[bool, str]:
+    """Pide al proxy local que descargue llama-server antes de usar la GPU."""
+    path = "/_sleep?wait=1" if wait else "/_sleep"
+    payload, error = _request_qwen_proxy(path, timeout)
+    if payload is None:
+        return False, error
+    if payload.get("backend_running"):
+        return False, "Hay un backend llama-server externo aún activo."
+    return True, str(payload.get("status", "sleep"))
+
+
+def _handoff_qwen_proxy(timeout: float = 45.0) -> tuple[bool, str]:
+    """Descarga Qwen y reserva sus recursos para una generación TTS."""
+    payload, error = _request_qwen_proxy("/_handoff?wait=1", timeout)
+    if payload is None:
+        return False, error
+    if payload.get("backend_running") or not payload.get("resource_handoff"):
+        return False, "El proxy no confirmó que Qwen quedó descargado y reservado."
+    return True, str(payload.get("status", "asleep"))
+
+
+def _resume_qwen_proxy(timeout: float = 960.0) -> tuple[bool, str]:
+    """Recarga Qwen y libera la reserva de recursos después del TTS."""
+    payload, error = _request_qwen_proxy("/_resume", timeout)
+    if payload is None:
+        return False, error
+    if not payload.get("backend_running"):
+        return False, f"Qwen no quedó activo: {payload.get('status', 'estado desconocido')}"
+    return True, str(payload.get("status", "awake"))
 
 
 def _get_model(
@@ -314,6 +337,12 @@ def _get_model(
         _release_model()
 
     if _MODEL is None:
+        if target_device == "cuda":
+            try:
+                _GPU_LEASE.acquire()
+            except ResourceBusy as exc:
+                target_device = "cpu"
+                reason = f"{exc} Se cargará Chatterbox en CPU."
         if progress:
             progress(0, desc=f"Cargando el modelo local en {target_device.upper()}…")
         try:
@@ -327,6 +356,9 @@ def _get_model(
             reason = "La GPU agotó memoria al cargar el modelo; lo cargaré en CPU."
             _MODEL = _load_latam_model(target_device)
             _MODEL_DEVICE = target_device
+        except Exception:
+            _GPU_LEASE.release()
+            raise
 
     return _MODEL, target_device, reason
 
@@ -606,7 +638,7 @@ def _profile_values(profiles: dict, emotion: str) -> dict[str, float]:
     clean = {}
     for key, (low, high) in {
         "exaggeration": (0.25, 2.0), "cfg_weight": (0.2, 1.0),
-        "temperature": (0.2, 1.5), "speed": (0.8, 1.25),
+        "temperature": (0.2, 1.5), "speed": (1.0, 1.25),
     }.items():
         try:
             clean[key] = max(low, min(high, float(values.get(key, fallback[key]))))
@@ -616,7 +648,7 @@ def _profile_values(profiles: dict, emotion: str) -> dict[str, float]:
 
 
 PROFILE_CONTROL_SPECS = (
-    ("speed", "Velocidad (preserva tono)", 0.8, 1.25, 0.01),
+    ("speed", "Velocidad (preserva tono)", 1.0, 1.25, 0.01),
     ("exaggeration", "Exaggeration / intensidad expresiva", 0.25, 2.0, 0.01),
     ("cfg_weight", "CFG Weight / ritmo", 0.2, 1.0, 0.01),
     ("temperature", "Temperature", 0.2, 1.5, 0.01),
@@ -649,6 +681,30 @@ def _fade_audio(audio: np.ndarray, sample_rate: int) -> np.ndarray:
         audio[:fade_len] *= ramp
         audio[-fade_len:] *= ramp[::-1]
     return audio
+
+
+def _trim_edge_silence(audio: np.ndarray, sample_rate: int) -> np.ndarray:
+    """Recorta solo el silencio inicial/final del TTS y conserva las pausas internas."""
+    values = np.asarray(audio, dtype=np.float32).reshape(-1)
+    if values.size == 0:
+        return values
+    peak = float(np.max(np.abs(values)))
+    if peak <= 1e-6:
+        return values
+
+    frame_size = max(1, int(sample_rate * 0.01))
+    frame_count = (values.size + frame_size - 1) // frame_size
+    padded = np.pad(values, (0, frame_count * frame_size - values.size))
+    frames = padded.reshape(frame_count, frame_size)
+    rms = np.sqrt(np.mean(np.square(frames, dtype=np.float64), axis=1))
+    active_frames = np.flatnonzero(rms >= max(peak * 0.003, 0.0003))
+    if active_frames.size == 0:
+        return values
+
+    padding = int(sample_rate * 0.08)
+    start = max(0, int(active_frames[0]) * frame_size - padding)
+    end = min(values.size, (int(active_frames[-1]) + 1) * frame_size + padding)
+    return values[start:end]
 
 
 def _render_narration_segments(
@@ -724,6 +780,7 @@ def _render_narration_segments(
                     with torch.inference_mode():
                         wav = model.generate(part, **kwargs)
             audio = wav.detach().cpu().squeeze(0).numpy().astype(np.float32)
+            audio = _trim_edge_silence(audio, model.sr)
             if abs(speed - 1.0) > 0.005:
                 audio = librosa.effects.time_stretch(y=audio, rate=speed).astype(np.float32)
             faded = _fade_audio(audio, model.sr)
@@ -777,7 +834,7 @@ def _persist_ui_preferences(
         if director_enabled:
             raise gr.Error(str(exc)) from exc
         # Si el director está apagado, no se persiste un endpoint inseguro/externo.
-        endpoint = PREFERENCES.get("director_endpoint", "http://127.0.0.1:8080/v1/chat/completions")
+        endpoint = PREFERENCES.get("director_endpoint", "http://127.0.0.1:8082/v1/chat/completions")
     try:
         parsed_seed = int(seed) if str(seed or "").strip() else None
     except (TypeError, ValueError) as exc:
@@ -940,43 +997,46 @@ def import_external_manga_script(filepath: str | None) -> tuple[str, str, str]:
         raise gr.Error("El guion debe ser un objeto JSON.")
     raw_segments = payload.get("segments")
     if isinstance(raw_segments, list):
-        text = "".join(str(item.get("text", "")) for item in raw_segments)
-        segments = raw_segments
+        segments = [
+            item if isinstance(item, dict) else {"text": str(item), "speaker": "Narrador", "emotion": "Neutral", "intensity": 0.65}
+            for item in raw_segments
+        ]
+        text = "".join(str(item.get("text", "")) for item in segments)
     else:
         lines = payload.get("lineas") or payload.get("lines") or payload.get("guion")
         if not isinstance(lines, list):
             raise gr.Error("El JSON debe contener segments o lineas/lines/guion.")
-        text_parts = []
-        segments = []
-        for index, line in enumerate(lines, start=1):
+        entries: list[tuple[str, str]] = []
+        for line in lines:
             if isinstance(line, str):
-                line_text = line
+                line_text = line.strip()
                 speaker = "Narrador"
-            else:
+            elif isinstance(line, dict):
                 line_text = str(line.get("texto") or line.get("text") or "").strip()
                 speaker = str(line.get("speaker") or line.get("hablante") or "Narrador")
+            else:
+                continue
             if line_text:
-                text_parts.append(line_text)
-                segments.append({
-                    "text": line_text,
-                    "speaker": speaker,
-                    "emotion": "Neutral",
-                    "intensity": 0.65,
-                })
-        text = "\n".join(text_parts)
+                entries.append((line_text, speaker))
+        segments = []
+        for index, (line_text, speaker) in enumerate(entries):
+            suffix = "\n" if index + 1 < len(entries) else ""
+            segments.append({
+                "text": line_text + suffix,
+                "speaker": speaker,
+                "emotion": "Neutral",
+                "intensity": 0.65,
+            })
+        text = "".join(item["text"] for item in segments)
 
     if not text.strip():
         raise gr.Error("El guion no contiene texto.")
-    speakers = sorted({str(item.get("speaker") or "Narrador") for item in segments})
     preview = "\n".join(
-        f"{speaker}: {item.get('text', '')}"
+        f"{speaker}: {str(item.get('text', '')).strip()}"
         for item in segments
         for speaker in [str(item.get("speaker") or "Narrador")]
     )
-    return text, segments_to_json([
-        item if "text" in item else {"text": str(item)}
-        for item in segments
-    ]), preview
+    return text, segments_to_json(segments), preview
 
 
 def _segments_for_generation(
@@ -1034,6 +1094,11 @@ def generate_advanced_speech(
     global _MODEL, _MODEL_DEVICE
     if SOLO_UI:
         return None, _solo_preview_message("Generar narración")
+    automatic_interpretation = (
+        bool(auto_director)
+        or profile == "Automático"
+        or narration_style == "Automático"
+    )
     _DIRECTOR_WAS_USED.clear()
     if not text or not text.strip():
         _GENERATION_QUEUED.clear()
@@ -1044,13 +1109,37 @@ def generate_advanced_speech(
         settings = _persist_ui_preferences(
             voice_name, device_choice, profile, intensity, narration_style, speed, exaggeration,
             cfg_weight, temperature, repetition_penalty, min_p, top_p, seed,
-            pause_mode, custom_pause, auto_director,
+            pause_mode, custom_pause, bool(auto_director),
             endpoint, director_model, release_before, avoid_gpu_overlap,
         )
     except gr.Error:
         _GENERATION_QUEUED.clear()
         _set_generation_progress(0, "", visible=False)
         raise
+    model = None
+    audio = None
+    qwen_handoff = False
+    qwen_recovery_error = None
+
+    def restore_qwen() -> str:
+        nonlocal model, audio, qwen_handoff, qwen_recovery_error
+        if not qwen_handoff:
+            return ""
+        _report_generation_progress(
+            progress,
+            1,
+            "Audio listo; liberando Chatterbox y recargando Qwen",
+        )
+        model = None
+        audio = None
+        _release_model()
+        resumed, resume_status = _resume_qwen_proxy()
+        qwen_handoff = False
+        if resumed:
+            return " Qwen se recargó y quedó listo."
+        qwen_recovery_error = f"No se pudo recargar Qwen: {resume_status}"
+        return f" AVISO: {qwen_recovery_error}."
+
     try:
         seed_value = settings["seed"]
         segments = None
@@ -1064,11 +1153,17 @@ def generate_advanced_speech(
             _GENERATION_QUEUED.clear()
             _GENERATION_ACTIVE.set()
             try:
-                selected_profile = narration_style if narration_style in EMOTIONS and narration_style != "Libre" else profile
-                if auto_director:
-                    if release_before or avoid_gpu_overlap:
-                        # Libera Chatterbox antes del endpoint Qwen; el TTS se carga solo después.
-                        _release_model()
+                selected_profile = (
+                    narration_style
+                    if narration_style in EMOTIONS
+                    else profile
+                    if profile in EMOTIONS
+                    else "Neutral"
+                )
+                if automatic_interpretation:
+                    _report_generation_progress(progress, 0.02, "Liberando Chatterbox para el análisis")
+                    _release_model()
+                    _report_generation_progress(progress, 0.05, "Analizando el texto con Qwen")
                     segments, used_director = _segments_for_generation(
                         text, "", True, endpoint, director_model, release_before,
                         selected_profile, intensity, speed, exaggeration, cfg_weight,
@@ -1086,6 +1181,15 @@ def generate_advanced_speech(
                 if _CANCEL_REQUESTED.is_set():
                     _set_generation_progress(0, "Generación cancelada después del análisis")
                     return None, "Cancelada al terminar el análisis; no se cargó Chatterbox."
+                if used_director:
+                    _report_generation_progress(progress, 0.28, "Descargando Qwen para liberar recursos")
+                    handed_off, handoff_status = _handoff_qwen_proxy()
+                    if not handed_off:
+                        raise gr.Error(
+                            "Qwen terminó el análisis, pero no se pudo descargar de forma segura "
+                            f"para Chatterbox: {handoff_status}"
+                        )
+                    qwen_handoff = True
                 prompt_path = _voice_path(voice_name)
                 preferred_device = _preferred_device(device_choice, avoid_gpu_overlap)
                 _report_generation_progress(progress, 0, "Preparando generación")
@@ -1110,7 +1214,7 @@ def generate_advanced_speech(
                         raise
                     if _CANCEL_REQUESTED.is_set():
                         _set_generation_progress(0, "Generación cancelada")
-                        return None, "Cancelada; no se guardó audio."
+                        return None, "Cancelada; no se guardó audio." + restore_qwen()
                     model = None
                     _release_model()
                     reason += " La GPU agotó memoria; reintento completo en CPU."
@@ -1126,7 +1230,7 @@ def generate_advanced_speech(
                     )
                 if audio is None:
                     _set_generation_progress(0, "Generación cancelada antes de completar una frase")
-                    return None, "Cancelada antes de completar una frase; no se guardó audio."
+                    return None, "Cancelada antes de completar una frase; no se guardó audio." + restore_qwen()
                 _report_generation_progress(progress, 0.98, "Guardando WAV")
                 output_path = _save_audio(audio, model.sr, output_prefix)
                 _report_generation_progress(progress, 1, "Generación completada")
@@ -1136,18 +1240,34 @@ def generate_advanced_speech(
                     f"{state}: {completed} fragmentos de {len(segments)} segmentos. "
                     f"{reason}{director_note}\n\nArchivo: `salidas/{Path(output_path).name}`"
                 )
+                status += restore_qwen()
                 return output_path, status
             finally:
+                if qwen_handoff:
+                    restore_qwen()
                 _finish_generation_progress()
+                if qwen_recovery_error:
+                    _set_generation_progress(
+                        1,
+                        f"Qwen no quedó listo: {qwen_recovery_error}",
+                    )
                 _GENERATION_ACTIVE.clear()
                 _CANCEL_REQUESTED.clear()
                 _GENERATION_QUEUED.clear()
-    except gr.Error:
+    except gr.Error as exc:
+        if qwen_recovery_error:
+            raise gr.Error(f"{exc} Además, {qwen_recovery_error}") from exc
         raise
     except InterruptedError as exc:
-        return None, str(exc)
+        message = str(exc)
+        if qwen_recovery_error:
+            message += f" Además, {qwen_recovery_error}"
+        return None, message
     except (ValueError, RuntimeError) as exc:
-        raise gr.Error(str(exc)) from exc
+        message = str(exc)
+        if qwen_recovery_error:
+            message += f" Además, {qwen_recovery_error}"
+        raise gr.Error(message) from exc
 
 
 def generate_comparison(
@@ -1241,12 +1361,7 @@ def _refresh_generation_history():
 
 
 def _voice_choices() -> list[str]:
-    saved = sorted(
-        path.stem
-        for path in VOICES_DIR.glob("*.wav")
-        if path.is_file() and not path.name.startswith(".")
-    )
-    return [DEFAULT_VOICE, *saved]
+    return voice_choices(VOICES_DIR, DEFAULT_VOICE)
 
 
 def _voice_dropdown_updates(
@@ -1274,14 +1389,10 @@ def _voice_dropdown_updates(
 
 
 def _slugify_voice_name(name: str) -> str:
-    normalized = unicodedata.normalize("NFKD", (name or "").strip())
-    normalized = "".join(char for char in normalized if not unicodedata.combining(char))
-    slug = re.sub(r"[^\w-]+", "_", normalized, flags=re.UNICODE).strip("._-")[:60]
-    if not slug:
-        raise gr.Error("Escribe un nombre válido para la voz.")
-    if slug.upper() in {"CON", "PRN", "AUX", "NUL", *(f"COM{i}" for i in range(1, 10)), *(f"LPT{i}" for i in range(1, 10))}:
-        slug = f"voz_{slug}"
-    return slug
+    try:
+        return slugify_voice_name(name)
+    except ValueError as exc:
+        raise gr.Error(str(exc)) from exc
 
 
 def save_voice(audio_path: str | None, name: str):
@@ -1362,24 +1473,12 @@ def rename_voice(voice_name: str | None, new_name: str, selected_tts_voice: str 
 def delete_voice(voice_name: str | None, selected_tts_voice: str | None):
     if not voice_name or voice_name == DEFAULT_VOICE:
         raise gr.Error("Selecciona una voz guardada; la voz integrada no se puede borrar.")
-    path = (VOICES_DIR / f"{voice_name}.wav").resolve()
-    if path.parent != VOICES_DIR.resolve():
-        raise gr.Error("La ruta de la voz no es válida.")
 
-    trashed: Path | None = None
     with _VOICE_LOCK:
         try:
-            VOICE_TRASH_DIR.mkdir(parents=True, exist_ok=True)
-            timestamp = datetime.now().strftime("%Y%m%d_%H%M%S")
-            destination = (
-                VOICE_TRASH_DIR
-                / f"{path.stem}_{timestamp}_{uuid.uuid4().hex[:6]}{path.suffix}"
-            )
-            path.replace(destination)
-            trashed = destination
-        except FileNotFoundError:
-            # Una lista del navegador puede estar desactualizada; no lo tratamos como error.
-            pass
+            trashed = move_voice_to_trash(VOICES_DIR, voice_name, trash_dir=VOICE_TRASH_DIR)
+        except ValueError as exc:
+            raise gr.Error(str(exc)) from exc
         except OSError as exc:
             raise gr.Error(f"No pude mover la voz a la papelera local: {exc}") from exc
 
@@ -1395,613 +1494,7 @@ def delete_voice(voice_name: str | None, selected_tts_voice: str | None):
     return None, status, tts_dropdown, manager_dropdown
 
 
-# ---------------------------------------------------------------------------
-# Estética «Estudio»: solo presentación, sin efecto en la lógica.
-# ---------------------------------------------------------------------------
-STUDIO_CSS = """
-/* Variables de color y tema */
-:root {
-    --studio-bg: #0b0d12;
-    --studio-panel: #151820;
-    --studio-panel-strong: #1b1f29;
-    --studio-border: #293040;
-    --studio-border-soft: #202635;
-    --studio-text: #f1f4f8;
-    --studio-dim: #9da7b8;
-    --studio-accent: #74a9ff;
-    --studio-accent-hover: #91bbff;
-    --studio-accent-ink: #091426;
-    --studio-danger-border: #c04a4a;
-    --studio-danger-text: #ff6b6b;
-    --studio-input-bg: #18181c;
-}
-
-/* Fondo y tipografía general */
-body,
-.gradio-container,
-.gradio-container .app,
-.gradio-container .main.fillable {
-    background: var(--studio-bg) !important;
-    font-family: "Segoe UI", "Segoe UI Variable Text", system-ui, sans-serif !important;
-    color: var(--studio-text) !important;
-}
-
-/* Container flexible sin ancho fijo */
-.gradio-container .fillable,
-.gradio-container .app {
-    max-width: none !important;
-    width: 100% !important;
-    margin: 0 !important;
-    padding: 0 !important;
-}
-
-/* Variables del tema Gradio 6 */
-.gradio-container {
-    --body-text-color: var(--studio-text) !important;
-    --body-text-color-subdued: var(--studio-dim) !important;
-    --block-background-fill: var(--studio-panel) !important;
-    --block-border-color: var(--studio-border) !important;
-    --block-border-width: 1px !important;
-    --block-radius: 12px !important;
-    --block-shadow: none !important;
-    --block-padding: 20px !important;
-    --block-label-text-color: var(--studio-dim) !important;
-    --block-title-text-color: var(--studio-dim) !important;
-    --background-fill-primary: var(--studio-panel) !important;
-    --background-fill-secondary: var(--studio-input-bg) !important;
-    --border-color-primary: var(--studio-border) !important;
-    --border-color-accent: var(--studio-accent) !important;
-    --color-accent: var(--studio-accent) !important;
-    --color-accent-fg: var(--studio-accent-ink) !important;
-    --input-background-fill: var(--studio-input-bg) !important;
-    --input-border-color: var(--studio-border) !important;
-    --input-border-width: 1px !important;
-    --input-placeholder-color: #8a8a8a !important;
-    --input-shadow: none !important;
-    --input-shadow-active: none !important;
-    --button-primary-background-fill: var(--studio-accent) !important;
-    --button-primary-background-fill-hover: var(--studio-accent-hover) !important;
-    --button-primary-border-color: var(--studio-accent) !important;
-    --button-primary-border-color-hover: var(--studio-accent-hover) !important;
-    --button-primary-text-color: var(--studio-accent-ink) !important;
-    --button-primary-text-color-hover: var(--studio-accent-ink) !important;
-    --button-secondary-background-fill: transparent !important;
-    --button-secondary-background-fill-hover: rgba(74, 144, 217, 0.15) !important;
-    --button-secondary-border-color: var(--studio-border) !important;
-    --button-secondary-border-color-hover: var(--studio-accent) !important;
-    --button-secondary-text-color: var(--studio-text) !important;
-    --button-secondary-text-color-hover: var(--studio-accent) !important;
-    --button-cancel-background-fill: transparent !important;
-    --button-cancel-background-fill-hover: rgba(192, 74, 74, 0.15) !important;
-    --button-cancel-border-color: var(--studio-danger-border) !important;
-    --button-cancel-border-color-hover: var(--studio-danger-border) !important;
-    --button-cancel-text-color: var(--studio-danger-text) !important;
-    --button-cancel-text-color-hover: var(--studio-danger-text) !important;
-    --font-sans: "Segoe UI", system-ui, sans-serif !important;
-    --font-mono: "Cascadia Code", "Consolas", monospace !important;
-    --slider-color: var(--studio-accent) !important;
-    --neutral-200: #3a3a40 !important;
-}
-
-/* Cabecera con título */
-#app-shell {
-    position: relative;
-    width: 100%;
-    max-width: 1800px;
-    margin: 0 auto !important;
-    padding: 0 28px 28px 28px;
-    box-sizing: border-box;
-    gap: 0 !important;
-}
-
-#title-block {
-    position: absolute;
-    top: 24px;
-    left: 28px;
-    z-index: 5;
-    background: transparent !important;
-    border: none !important;
-    box-shadow: none !important;
-    padding: 0 !important;
-    margin: 0 !important;
-}
-
-.app-title {
-    display: flex;
-    align-items: center;
-    gap: 10px;
-    font-size: 22px;
-    font-weight: 700;
-    letter-spacing: 0.1px;
-    color: var(--studio-text);
-    line-height: 1;
-    margin: 0;
-}
-
-.app-dot {
-    width: 12px;
-    height: 12px;
-    border-radius: 50%;
-    background: var(--studio-accent);
-    box-shadow: 0 0 10px rgba(74, 144, 217, 0.5);
-    flex: none;
-    animation: pulse 2s infinite;
-}
-
-@keyframes pulse {
-    0%, 100% { opacity: 1; }
-    50% { opacity: 0.6; }
-}
-
-/* Pestañas tipo píldora */
-#main-tabs [role="tablist"] {
-    display: flex !important;
-    justify-content: flex-end !important;
-    gap: 8px !important;
-    border: none !important;
-    border-bottom: none !important;
-    background: transparent !important;
-    min-height: 68px;
-    align-items: center;
-    padding: 18px 0 0 0 !important;
-    margin-bottom: 16px !important;
-    border-bottom: 1px solid var(--studio-border-soft) !important;
-}
-
-#main-tabs [role="tab"] {
-    border-radius: 999px !important;
-    border: 1px solid var(--studio-border) !important;
-    background: transparent !important;
-    color: var(--studio-dim) !important;
-    font-weight: 600 !important;
-    font-size: 14px !important;
-    padding: 8px 20px !important;
-    box-shadow: none !important;
-    transition: background 0.2s ease, color 0.2s ease, border-color 0.2s ease !important;
-}
-
-#main-tabs [role="tab"]:hover {
-    color: var(--studio-text) !important;
-    border-color: var(--studio-accent) !important;
-}
-
-#main-tabs [role="tab"][aria-selected="true"] {
-    background: var(--studio-accent) !important;
-    border-color: var(--studio-accent) !important;
-    color: var(--studio-accent-ink) !important;
-}
-
-/* Tab wrapper */
-#main-tabs .tab-wrapper {
-    height: auto !important;
-    padding-bottom: 0 !important;
-}
-
-#main-tabs .tab-container {
-    height: auto !important;
-    overflow: visible !important;
-}
-
-#main-tabs .tab-container:after {
-    display: none !important;
-}
-
-/* Paneles de columnas */
-#tts-row,
-#voces-row {
-    display: flex !important;
-    flex-direction: row !important;
-    align-items: stretch !important;
-    gap: 18px !important;
-    width: 100% !important;
-}
-
-#tts-main-panel,
-#tts-side,
-#voces-main-panel,
-#voces-side {
-    background: linear-gradient(145deg, var(--studio-panel), #12151c) !important;
-    border: 1px solid var(--studio-border) !important;
-    border-radius: 16px !important;
-    padding: 18px !important;
-    gap: 14px !important;
-    box-shadow: 0 16px 36px rgba(0, 0, 0, 0.16) !important;
-}
-
-#tts-main-panel,
-#voces-main-panel {
-    flex: 1 1 auto !important;
-    min-width: 0 !important;
-}
-
-#tts-side,
-#voces-side {
-    flex: 0 0 350px !important;
-    width: 350px !important;
-    max-width: 350px !important;
-}
-
-/* Texto del guion */
-#script-input textarea {
-    font-size: 17px !important;
-    line-height: 1.6 !important;
-    min-height: 320px !important;
-    resize: vertical !important;
-}
-
-#script-input {
-    overflow: hidden;
-    border: 1px solid var(--studio-border) !important;
-    border-radius: 14px !important;
-    background: var(--studio-input-bg) !important;
-}
-
-#script-input textarea {
-    border: none !important;
-    background: transparent !important;
-    padding: 22px 24px !important;
-}
-
-#script-input label,
-#script-input .block-title {
-    padding: 12px 16px 0 16px !important;
-    color: var(--studio-dim) !important;
-}
-
-/* Reproductor de audio */
-#tts-player-row {
-    display: grid !important;
-    grid-template-columns: minmax(0, 1fr) !important;
-    gap: 16px !important;
-    align-items: center !important;
-    border-top: 1px solid var(--studio-border) !important;
-    margin-top: 14px !important;
-    padding-top: 18px !important;
-}
-
-#audio-output {
-    min-width: 0 !important;
-    width: 100% !important;
-}
-
-/* Sin tarjeta propia en paneles */
-#tts-main-panel .block,
-#tts-side .block,
-#voces-main-panel .block,
-#voces-side .block {
-    background: transparent !important;
-    border: none !important;
-    box-shadow: none !important;
-    padding: 0 !important;
-}
-
-#tts-side > .block,
-#voces-side > .block {
-    min-width: 0 !important;
-    overflow: hidden !important;
-}
-
-/* Contenedor de formulario transparente */
-#tts-main-panel .form,
-#tts-side .form,
-#voces-main-panel .form,
-#voces-side .form {
-    background: transparent !important;
-    border: none !important;
-    box-shadow: none !important;
-}
-
-#tts-side .block:has(> button.label-wrap),
-#voces-side .block:has(> button.label-wrap) {
-    width: 100% !important;
-    margin: 0 0 8px 0 !important;
-    border: 1px solid var(--studio-border-soft) !important;
-    border-radius: 12px !important;
-    background: rgba(255, 255, 255, 0.018) !important;
-    overflow: hidden !important;
-}
-
-#tts-side .block > button.label-wrap,
-#voces-side .block > button.label-wrap {
-    width: 100% !important;
-    min-width: 0 !important;
-    min-height: 46px;
-    padding: 10px 13px !important;
-    border: none !important;
-    background: transparent !important;
-    color: var(--studio-text) !important;
-    font-weight: 700 !important;
-    text-align: left !important;
-    white-space: normal !important;
-    overflow-wrap: anywhere;
-}
-
-#tts-side .block > button.label-wrap:hover,
-#voces-side .block > button.label-wrap:hover {
-    background: rgba(116, 169, 255, 0.055) !important;
-}
-
-#tts-side .block:has(> button.label-wrap) > div,
-#voces-side .block:has(> button.label-wrap) > div {
-    padding: 4px 13px 13px 13px !important;
-}
-
-/* Sin footer de Gradio */
-footer {
-    display: none !important;
-}
-
-/* Estado y texto */
-#generation-status .prose,
-#voice-status .prose,
-.gradio-container .prose {
-    color: var(--studio-dim) !important;
-    font-size: 13px !important;
-    line-height: 1.4 !important;
-}
-
-#generation-status {
-    min-height: 42px;
-    margin: 2px 0 10px 0 !important;
-    padding: 10px 12px;
-    border: 1px solid var(--studio-border-soft) !important;
-    border-radius: 10px;
-    background: rgba(255, 255, 255, 0.018) !important;
-}
-
-#generation-status code {
-    white-space: pre-wrap !important;
-    overflow-wrap: anywhere !important;
-}
-
-#output-folder-path {
-    margin: -4px 0 12px 0 !important;
-}
-
-#output-folder-path .prose {
-    overflow-wrap: anywhere !important;
-    font-size: 12px !important;
-}
-
-#generation-progress {
-    margin: 0 0 12px 0 !important;
-}
-
-#generation-progress .generation-progress-content {
-    padding: 10px 12px;
-    border: 1px solid var(--studio-border-soft);
-    border-radius: 10px;
-    background: rgba(255, 255, 255, 0.018);
-}
-
-#generation-progress .generation-progress-label {
-    display: flex;
-    justify-content: space-between;
-    align-items: center;
-    gap: 12px;
-    margin-bottom: 8px;
-    color: var(--studio-text);
-    font-size: 13px;
-}
-
-#generation-progress .generation-progress-label strong {
-    color: var(--studio-accent);
-    font-variant-numeric: tabular-nums;
-}
-
-#generation-progress .generation-progress-track {
-    height: 9px;
-    overflow: hidden;
-    border: 1px solid var(--studio-border);
-    border-radius: 999px;
-    background: var(--studio-input-bg);
-}
-
-#generation-progress .generation-progress-track span {
-    display: block;
-    height: 100%;
-    border-radius: inherit;
-    background: linear-gradient(90deg, #568de5, #82b4ff);
-    transition: width 0.25s ease;
-}
-
-/* Botones principales */
-#btn-generate,
-#btn-save {
-    background: var(--studio-accent) !important;
-    border: 1px solid var(--studio-accent) !important;
-    color: var(--studio-accent-ink) !important;
-    font-size: 16px !important;
-    font-weight: 600 !important;
-    letter-spacing: 0.5px !important;
-    border-radius: 12px !important;
-    padding: 15px 22px !important;
-    transition: all 0.2s ease !important;
-    cursor: pointer !important;
-}
-
-#btn-generate:hover,
-#btn-save:hover {
-    background: var(--studio-accent-hover) !important;
-    border-color: var(--studio-accent-hover) !important;
-    transform: translateY(-1px) !important;
-    box-shadow: 0 4px 12px rgba(74, 144, 217, 0.25) !important;
-}
-
-/* Botones secundarios */
-.gradio-container button.secondary {
-    background: transparent !important;
-    border: 1px solid var(--studio-border) !important;
-    color: var(--studio-text) !important;
-    border-radius: 10px !important;
-    transition: all 0.15s ease !important;
-}
-
-.gradio-container button.secondary:hover {
-    border-color: var(--studio-accent) !important;
-    color: var(--studio-accent) !important;
-}
-
-/* Botón cancelar */
-.gradio-container button.stop {
-    background: transparent !important;
-    border: 1px solid var(--studio-danger-border) !important;
-    color: var(--studio-danger-text) !important;
-    border-radius: 10px !important;
-    transition: background 0.15s ease !important;
-}
-
-.gradio-container button.stop:hover {
-    background: rgba(192, 74, 74, 0.15) !important;
-}
-
-/* Etiquetas y títulos */
-.gradio-container .block-title,
-.gradio-container label {
-    color: var(--studio-dim) !important;
-    font-size: 12px !important;
-    font-weight: 600 !important;
-    letter-spacing: 0.2px !important;
-}
-
-.gradio-container textarea,
-.gradio-container input[type="text"],
-.gradio-container select {
-    background: var(--studio-input-bg) !important;
-    color: var(--studio-text) !important;
-    border: 1px solid var(--studio-border) !important;
-    border-radius: 8px !important;
-}
-
-.gradio-container textarea:focus,
-.gradio-container input[type="text"]:focus,
-.gradio-container select:focus {
-    border-color: var(--studio-accent) !important;
-    box-shadow: none !important;
-}
-
-.gradio-container ul[role="listbox"] {
-    background: var(--studio-input-bg) !important;
-    color: var(--studio-text) !important;
-    border: 1px solid var(--studio-border) !important;
-    border-radius: 10px !important;
-    box-shadow: 0 12px 28px rgba(0, 0, 0, 0.4) !important;
-    padding: 5px !important;
-}
-
-.gradio-container ul[role="listbox"] > li[role="option"] {
-    color: var(--studio-text) !important;
-    border-radius: 6px !important;
-    transition: background 0.12s ease !important;
-}
-
-.gradio-container ul[role="listbox"] > li[role="option"]:hover,
-.gradio-container ul[role="listbox"] > li[role="option"].selected {
-    background: rgba(116, 169, 255, 0.16) !important;
-    color: var(--studio-text) !important;
-}
-
-.gradio-container textarea::placeholder,
-.gradio-container input::placeholder {
-    color: #7a7a7a !important;
-}
-
-.gradio-container input[type="range"] {
-    accent-color: var(--studio-accent) !important;
-}
-
-/* Waveform de audio */
-.gradio-container waveform,
-.gradio-container audio-player,
-.gradio-container gradio-audio {
-    --waveform-base-color: #596176 !important;
-    --waveform-progress-color: var(--studio-accent) !important;
-    --range-track-color: #596176 !important;
-    --range-track-fill-color: var(--studio-accent) !important;
-    --border-color-accent: var(--studio-accent) !important;
-}
-
-#audio-output,
-#tts-player-row audio-player,
-#tts-player-row gradio-audio {
-    min-height: 92px !important;
-    width: 100% !important;
-    opacity: 1 !important;
-}
-
-#tts-player-row audio-player {
-    color-scheme: dark;
-    --color-range-track: #3a3a40 !important;
-    --color-range-track-fill: var(--studio-accent) !important;
-}
-
-/* Responsive: pantallas medianas y grandes */
-@media (max-width: 1600px) {
-    #tts-side,
-    #voces-side {
-        flex: 0 0 320px !important;
-        width: 320px !important;
-        max-width: 320px !important;
-    }
-}
-
-@media (max-width: 1400px) {
-    #tts-row,
-    #voces-row {
-        flex-direction: column !important;
-    }
-
-    #tts-side,
-    #voces-side {
-        flex: 1 1 auto !important;
-        width: 100% !important;
-        max-width: none !important;
-    }
-}
-
-@media (max-width: 1100px) {
-    #app-shell {
-        padding: 20px 16px 20px 16px !important;
-    }
-
-    #title-block {
-        position: static !important;
-        margin: 0 0 16px 0 !important;
-    }
-
-    #main-tabs [role="tablist"] {
-        padding-top: 0 !important;
-        justify-content: flex-start !important;
-    }
-}
-
-@media (max-width: 768px) {
-    .app-title {
-        font-size: 20px !important;
-    }
-    
-    #main-tabs [role="tablist"] {
-        padding: 28px 16px 0 16px !important;
-        justify-content: center !important;
-    }
-    
-    #main-tabs [role="tab"] {
-        padding: 6px 16px !important;
-        font-size: 13px !important;
-    }
-    
-    #tts-side,
-    #voces-side {
-        width: 100% !important;
-        max-width: none !important;
-    }
-    
-    #tts-main-panel,
-    #voces-main-panel {
-        padding: 16px !important;
-    }
-}
-"""
+# Estética «Estudio» importada desde ui_styles.py.
 
 
 def profile_controls(profile: str):
@@ -2380,7 +1873,7 @@ def build_demo() -> gr.Blocks:
                                 interactive=True,
                                 allow_custom_value=False,
                             )
-                        with gr.Column(elem_id="tts-side"):
+                        with gr.Accordion("Controles de generación", open=True, elem_id="tts-side"):
                             with gr.Accordion("Generación", open=True):
                                 device_selector = gr.Dropdown(
                                     choices=["Auto (recomendado)", "GPU (si hay VRAM)", "CPU"],
@@ -2416,13 +1909,39 @@ def build_demo() -> gr.Blocks:
                                 )
                             with gr.Accordion("Interpretación", open=True):
                                 profile_selector = gr.Dropdown(
-                                    choices=list(EMOTIONS), value=PREFERENCES.get("profile", "Neutral"),
+                                    choices=["Automático", *EMOTIONS],
+                                    value=PREFERENCES.get("profile", "Neutral"),
                                     label="Perfil emocional / narrativo",
                                 )
                                 intensity = gr.Slider(0, 1, step=0.05, value=PREFERENCES.get("intensity", 0.65), label="Intensidad del perfil", info="Escala la fuerza de exaggeration; no asigna una emoción nativa.")
                                 narration_style = gr.Dropdown(
-                                    choices=["Libre", "Narrador de documentales", "Narrador de cuentos"],
+                                    choices=["Automático", "Libre", "Narrador de documentales", "Narrador de cuentos"],
                                     value=PREFERENCES.get("narration_style", "Libre"), label="Estilo de narración",
+                                )
+                                auto_director = gr.Checkbox(
+                                    value=PREFERENCES.get("director_enabled", False),
+                                    label="Detectar emociones automáticamente",
+                                    info="Qwen analiza el texto; al terminar se descarga para que Chatterbox genere sin competir por memoria.",
+                                )
+                                director_endpoint = gr.Textbox(
+                                    value=PREFERENCES.get(
+                                        "director_endpoint",
+                                        "http://127.0.0.1:8082/v1/chat/completions",
+                                    ),
+                                    label="Director local",
+                                    info="Solo admite un endpoint HTTP localhost.",
+                                )
+                                director_model = gr.Textbox(
+                                    value=PREFERENCES.get("director_model", "qwen4"),
+                                    label="Modelo director",
+                                )
+                                release_before = gr.Checkbox(
+                                    value=PREFERENCES.get("release_tts_before_director", True),
+                                    label="Liberar Chatterbox antes de analizar (vista previa)",
+                                    info="La generación automática siempre libera ambos modelos por turnos; esta opción solo afecta al análisis de vista previa.",
+                                )
+                                preview_director_button = gr.Button(
+                                    "Analizar emociones (solo vista previa)",
                                 )
                             with gr.Accordion("Configuración de audio", open=False):
                                 speed = gr.Slider(0.8, 1.25, step=0.05, value=PREFERENCES.get("speed", 1.0), label="Velocidad (preserva tono)")
@@ -2490,15 +2009,6 @@ def build_demo() -> gr.Blocks:
                                 )
                                 import_external_script_button = gr.Button("Importar guion multi-hablante")
                                 gr.Markdown("**CFG, exaggeration, temperature, repetition penalty, min_p y top_p** son parámetros reales de esta variante. No hay control nativo de emoción ni de velocidad; la velocidad se ajusta después con estiramiento temporal y puede afectar la naturalidad.")
-                            auto_director = gr.State(False)
-                            director_endpoint = gr.State(
-                                PREFERENCES.get(
-                                    "director_endpoint",
-                                    "http://127.0.0.1:8080/v1/chat/completions",
-                                )
-                            )
-                            director_model = gr.State(PREFERENCES.get("director_model", "qwen4"))
-                            release_before = gr.State(True)
                             avoid_gpu_overlap = gr.Checkbox(
                                 value=PREFERENCES.get("avoid_gpu_overlap", False),
                                 label="Evitar solapamiento GPU con Qwen",
@@ -2627,6 +2137,19 @@ def build_demo() -> gr.Blocks:
                             inputs=[segmented_json_editor, script_input],
                             outputs=[manual_segments, segmented_json_status],
                             queue=False,
+                        )
+                        preview_director_button.click(
+                            fn=analyze_text_for_ui,
+                            inputs=[
+                                script_input,
+                                director_endpoint,
+                                director_model,
+                                release_before,
+                                avoid_gpu_overlap,
+                            ],
+                            outputs=[segmented_json_editor, segmented_json_status],
+                            queue=True,
+                            concurrency_limit=1,
                         )
                         import_external_script_button.click(
                             fn=import_external_manga_script,
@@ -2823,6 +2346,68 @@ def build_demo() -> gr.Blocks:
                 };
                 pollProgress();
                 window.setInterval(pollProgress, 500);
+            }""",
+        )
+        demo.load(
+            fn=None,
+            queue=False,
+            show_progress="hidden",
+            js=r"""() => {
+                let attempts = 0;
+                let resizeObserver = null;
+                let toggleObserver = null;
+                const initialize = () => {
+                    const panel = document.getElementById("tts-side");
+                    const toggle = panel && panel.querySelector(":scope > button.label-wrap");
+                    if (!panel || !toggle) return false;
+
+                    let expandedHeight = panel.scrollHeight;
+                    let compactState = null;
+                    const appShell = document.getElementById("app-shell");
+                    const syncPanelState = () => {
+                        const expanded = compactState === true && toggle.classList.contains("open");
+                        panel.classList.toggle("expanded", expanded);
+                        if (appShell) {
+                            appShell.classList.toggle("controls-compact", compactState === true);
+                        }
+                    };
+                    const syncLayout = () => {
+                        if (toggle.classList.contains("open")) {
+                            const content = panel.querySelector(":scope > button.label-wrap + div");
+                            expandedHeight = content
+                                ? content.scrollHeight + toggle.offsetHeight + 24
+                                : panel.scrollHeight;
+                        }
+                        const compact = window.innerWidth <= 1400
+                            || expandedHeight > window.innerHeight - 110;
+                        if (compact === compactState) {
+                            syncPanelState();
+                            return;
+                        }
+
+                        compactState = compact;
+                        panel.classList.toggle("compact", compact);
+                        syncPanelState();
+                        if (toggle.classList.contains("open") === compact) {
+                            toggle.click();
+                        }
+                    };
+
+                    syncLayout();
+                    window.addEventListener("resize", syncLayout, { passive: true });
+                    toggleObserver = new MutationObserver(syncPanelState);
+                    toggleObserver.observe(toggle, { attributes: true, attributeFilter: ["class"] });
+                    if ("ResizeObserver" in window) {
+                        resizeObserver = new ResizeObserver(syncLayout);
+                        resizeObserver.observe(panel);
+                    }
+                    return true;
+                };
+                const timer = window.setInterval(() => {
+                    if (initialize() || ++attempts >= 40) {
+                        window.clearInterval(timer);
+                    }
+                }, 100);
             }""",
         )
     return demo

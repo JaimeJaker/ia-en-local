@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import base64
+import contextvars
 import hashlib
 import importlib.util
 import json
@@ -14,6 +15,7 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import threading
 import time
 import urllib.error
 import urllib.request
@@ -21,14 +23,32 @@ from pathlib import Path
 from typing import Any
 from urllib.parse import urlsplit
 
+PROJECT_ROOT = Path(__file__).resolve().parents[1]
+if str(PROJECT_ROOT) not in sys.path:
+    sys.path.insert(0, str(PROJECT_ROOT))
+from compartido.coordinator import ResourceLease
+
 SERVER_NAME = "opencode-video-vision-local"
-SERVER_VERSION = "0.2.0"
-VIDEO_EXTENSIONS = {".mp4", ".mov", ".m4v", ".mkv", ".webm", ".avi", ".mpeg", ".mpg", ".wmv", ".flv"}
+SERVER_VERSION = "0.3.0"
+VIDEO_EXTENSIONS = {
+    ".mp4", ".mov", ".m4v", ".mkv", ".webm", ".avi", ".mpeg", ".mpg", ".wmv", ".flv",
+    ".ts", ".mts", ".m2ts", ".3gp", ".3g2", ".ogv", ".vob", ".mxf", ".asf", ".f4v",
+}
+AUDIO_EXTENSIONS = {
+    ".wav", ".mp3", ".m4a", ".aac", ".flac", ".ogg", ".opus", ".wma", ".aif", ".aiff",
+}
+# Códecs de subtítulo de texto que FFmpeg puede convertir a SRT sin OCR.
+TEXT_SUBTITLE_CODECS = {
+    "subrip", "srt", "ass", "ssa", "mov_text", "webvtt", "text", "microdvd",
+    "subviewer", "subviewer1", "jacosub", "sami", "realtext", "stl", "vplayer",
+    "eia_608",
+}
 DEFAULT_CONFIG = {
     "authorized_roots": [],
     "ffmpeg": "",
     "ffprobe": "",
     "llama_server_url": "http://127.0.0.1:8082",
+    "llama_backend_url": "",
     "fps": 0.2,
     "resolution": 640,
     "max_frames": 8,
@@ -38,6 +58,7 @@ DEFAULT_CONFIG = {
     "scene_threshold": 0.32,
     "cache_days": 14,
     "audio_enabled": False,
+    "audio_stream_index": 0,
     "whisper_model_path": "",
     "whisper_device": "cpu",
     "whisper_compute_type": "int8",
@@ -49,6 +70,66 @@ DEFAULT_CONFIG = {
 HOME = Path.home()
 CONFIG_PATH = Path(os.environ.get("VIDEO_VISION_CONFIG", HOME / ".config" / "opencode-video-vision" / "config.json"))
 CACHE_DIR = Path(os.environ.get("VIDEO_VISION_CACHE", HOME / ".cache" / "opencode-video-vision"))
+# Caché en memoria por proceso: evita repetir la extracción de subtítulos
+# incrustados en llamadas sucesivas al mismo vídeo.
+_EMBEDDED_SUBTITLE_CACHE: dict[tuple[str, int, int, int], list[dict[str, Any]]] = {}
+_SEND_LOCK = threading.Lock()
+_ACTIVE_LOCK = threading.Lock()
+_TOOL_LOCK = threading.Lock()
+_ACTIVE_TASKS: dict[Any, threading.Event] = {}
+_CANCEL_VAR: contextvars.ContextVar[threading.Event | None] = contextvars.ContextVar("video_cancel", default=None)
+_PROGRESS_VAR: contextvars.ContextVar[tuple[Any, Any] | None] = contextvars.ContextVar("video_progress", default=None)
+_VIDEO_HASH_LOCK = threading.Lock()
+_VIDEO_HASH_CACHE: dict[tuple[str, int, int], str] = {}
+
+
+def _raise_if_cancelled() -> None:
+    token = _CANCEL_VAR.get()
+    if token is not None and token.is_set():
+        raise RuntimeError("Operación cancelada por el cliente.")
+
+
+def _progress(value: int, total: int, message: str) -> None:
+    context = _PROGRESS_VAR.get()
+    if context is None:
+        return
+    _, progress_token = context
+    send({
+        "jsonrpc": "2.0",
+        "method": "notifications/progress",
+        "params": {
+            "progressToken": progress_token,
+            "progress": value,
+            "total": total,
+            "message": message,
+        },
+    })
+
+
+def _start_progress_heartbeat(value: int, total: int, message: str) -> tuple[threading.Event, threading.Thread] | None:
+    context = _PROGRESS_VAR.get()
+    if context is None:
+        return None
+    stopped = threading.Event()
+
+    def report() -> None:
+        marker = _PROGRESS_VAR.set(context)
+        try:
+            while not stopped.wait(5):
+                _progress(value, total, message)
+        finally:
+            _PROGRESS_VAR.reset(marker)
+
+    worker = threading.Thread(target=report, daemon=True)
+    worker.start()
+    return stopped, worker
+
+
+def _stop_progress_heartbeat(heartbeat: tuple[threading.Event, threading.Thread] | None) -> None:
+    if heartbeat is not None:
+        stopped, worker = heartbeat
+        stopped.set()
+        worker.join()
 
 
 def load_config() -> dict[str, Any]:
@@ -103,7 +184,7 @@ def executable(name: str, cfg: dict[str, Any]) -> str | None:
     return None
 
 
-def resolve_video(path_value: str, cfg: dict[str, Any]) -> Path:
+def resolve_video(path_value: str, cfg: dict[str, Any], allow_audio: bool = False) -> Path:
     if not isinstance(path_value, str) or not path_value.strip():
         raise ValueError("Indica la ruta local del vídeo.")
     raw = Path(path_value.strip().strip('"')).expanduser()
@@ -113,8 +194,11 @@ def resolve_video(path_value: str, cfg: dict[str, Any]) -> Path:
         path = raw.resolve(strict=True)
     except (OSError, RuntimeError) as exc:
         raise ValueError(f"No se puede acceder a la ruta indicada: {raw}") from exc
-    if not path.is_file() or path.suffix.lower() not in VIDEO_EXTENSIONS:
-        raise ValueError("La ruta debe apuntar a un archivo de vídeo local soportado (MP4, MOV, M4V, MKV, WebM, AVI, MPEG, WMV o FLV).")
+    allowed_extensions = VIDEO_EXTENSIONS | AUDIO_EXTENSIONS if allow_audio else VIDEO_EXTENSIONS
+    if not path.is_file() or path.suffix.lower() not in allowed_extensions:
+        if allow_audio:
+            raise ValueError("La ruta debe apuntar a un archivo local de vídeo (MP4, MOV, MKV, WebM…) o audio (WAV, MP3, M4A, AAC, FLAC, OGG, OPUS, WMA, AIFF).")
+        raise ValueError("La ruta debe apuntar a un archivo de vídeo local soportado (MP4, MOV, M4V, MKV, WebM, AVI, MPEG, WMV, FLV, TS, M2TS, 3GP, OGV, VOB, MXF, ASF o F4V).")
     roots = list(cfg.get("authorized_roots", []))
     # The current workspace and the user's Videos folder are safe, useful defaults.
     roots.extend([str(Path.cwd()), str(HOME / "Videos")])
@@ -135,24 +219,98 @@ def resolve_video(path_value: str, cfg: dict[str, Any]) -> Path:
     return path
 
 
-def run_command(args: list[str], timeout: int = 120, output_limit: int = 8 * 1024 * 1024) -> subprocess.CompletedProcess[bytes]:
-    """Run an argument vector directly: never through a shell."""
+def run_command(args: list[str], timeout: int = 120, output_limit: int = 8 * 1024 * 1024,
+                check: bool = True, status: tuple[int, int, str] | None = None) -> subprocess.CompletedProcess[bytes]:
+    """Run an argument vector directly and cap captured output while draining pipes."""
+    _raise_if_cancelled()
+    if output_limit < 1:
+        raise ValueError("output_limit debe ser positivo.")
     try:
-        result = subprocess.run(args, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
-                                timeout=timeout, check=False, shell=False)
+        process = subprocess.Popen(args, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+                                   shell=False)
     except FileNotFoundError as exc:
         raise RuntimeError(f"No se encuentra el ejecutable requerido: {args[0]}") from exc
-    except subprocess.TimeoutExpired as exc:
-        raise RuntimeError(f"FFmpeg/FFprobe excedió el límite de {timeout} segundos.") from exc
-    if len(result.stdout) > output_limit or len(result.stderr) > output_limit:
+
+    outputs = [bytearray(), bytearray()]
+    over_limit = threading.Event()
+
+    def drain(pipe: Any, output: bytearray) -> None:
+        while True:
+            chunk = pipe.read(64 * 1024)
+            if not chunk:
+                return
+            remaining = output_limit - len(output)
+            if remaining > 0:
+                output.extend(chunk[:remaining])
+            if len(chunk) > remaining:
+                over_limit.set()
+
+    readers = [
+        threading.Thread(target=drain, args=(process.stdout, outputs[0]), daemon=True),
+        threading.Thread(target=drain, args=(process.stderr, outputs[1]), daemon=True),
+    ]
+    for reader in readers:
+        reader.start()
+    deadline = time.monotonic() + timeout
+    next_status = time.monotonic() + 5
+    timed_out = False
+    cancelled = False
+
+    def terminate() -> None:
+        try:
+            process.terminate()
+        except OSError:
+            pass
+
+    while process.poll() is None:
+        cancel_token = _CANCEL_VAR.get()
+        if cancel_token is not None and cancel_token.is_set():
+            cancelled = True
+            terminate()
+            break
+        if over_limit.is_set():
+            terminate()
+            break
+        if status is not None and time.monotonic() >= next_status:
+            _progress(*status)
+            next_status = time.monotonic() + 5
+        remaining_time = deadline - time.monotonic()
+        if remaining_time <= 0:
+            timed_out = True
+            terminate()
+            break
+        try:
+            process.wait(timeout=min(0.05, remaining_time))
+        except subprocess.TimeoutExpired:
+            pass
+    if process.poll() is None:
+        try:
+            process.wait(timeout=2)
+        except subprocess.TimeoutExpired:
+            try:
+                process.kill()
+            except OSError:
+                pass
+    process.wait()
+    for reader in readers:
+        reader.join()
+    process.stdout.close()
+    process.stderr.close()
+    result = subprocess.CompletedProcess(args, process.returncode, bytes(outputs[0]), bytes(outputs[1]))
+    if cancelled:
+        raise RuntimeError("Operación cancelada por el cliente.")
+    if timed_out:
+        raise RuntimeError(f"FFmpeg/FFprobe excedió el límite de {timeout} segundos.")
+    if over_limit.is_set():
         raise RuntimeError("La salida de FFmpeg excedió el límite de seguridad.")
-    if result.returncode != 0:
+    _raise_if_cancelled()
+    if check and result.returncode != 0:
         detail = result.stderr.decode("utf-8", errors="replace")[-1200:]
         raise RuntimeError(f"FFmpeg/FFprobe terminó con código {result.returncode}: {detail}")
     return result
 
 
-def get_metadata(path: Path, cfg: dict[str, Any]) -> dict[str, Any]:
+def get_metadata(path: Path, cfg: dict[str, Any], allow_audio: bool = False) -> dict[str, Any]:
     ffprobe = executable("ffprobe", cfg)
     if not ffprobe:
         raise RuntimeError("No se encuentra ffprobe. Instala FFmpeg y configúralo en PATH o usa video_configure para indicar su ruta.")
@@ -164,24 +322,32 @@ def get_metadata(path: Path, cfg: dict[str, Any]) -> dict[str, Any]:
     streams = probe.get("streams", [])
     video = next((s for s in streams if s.get("codec_type") == "video"), None)
     audio = next((s for s in streams if s.get("codec_type") == "audio"), None)
-    if not video:
+    if not video and not (allow_audio and audio):
         raise ValueError("El archivo no contiene una pista de vídeo.")
     fmt = probe.get("format", {})
     try:
-        duration = float(fmt.get("duration") or video.get("duration") or 0)
+        duration = float(
+            fmt.get("duration")
+            or (video.get("duration") if video else None)
+            or (audio.get("duration") if audio else None)
+            or 0
+        )
     except (TypeError, ValueError):
         duration = 0.0
     if not math.isfinite(duration) or duration <= 0:
-        raise ValueError("FFprobe no pudo determinar una duración válida del vídeo.")
+        raise ValueError("FFprobe no pudo determinar una duración válida del archivo.")
     if duration > int(cfg["max_duration_seconds"]):
-        raise ValueError(f"El vídeo dura {duration:.1f} s y supera el límite configurado de {cfg['max_duration_seconds']} s.")
-    fps = _parse_rate(video.get("avg_frame_rate") or video.get("r_frame_rate") or "0/1")
+        raise ValueError(f"El archivo dura {duration:.1f} s y supera el límite configurado de {cfg['max_duration_seconds']} s.")
+    fps = _parse_rate((video or {}).get("avg_frame_rate") or (video or {}).get("r_frame_rate") or "0/1")
+    width = int((video or {}).get("width") or 0)
+    height = int((video or {}).get("height") or 0)
     return {
-        "path": str(path), "duration_seconds": round(duration, 3), "duration": format_time(duration),
-        "width": int(video.get("width") or 0), "height": int(video.get("height") or 0),
-        "resolution": f"{int(video.get('width') or 0)}x{int(video.get('height') or 0)}",
-        "fps": round(fps, 3), "video_codec": video.get("codec_name", "unknown"),
-        "pixel_format": video.get("pix_fmt"), "container": fmt.get("format_name", "unknown"),
+        "path": str(path), "media_type": "video" if video else "audio",
+        "duration_seconds": round(duration, 3), "duration": format_time(duration),
+        "width": width, "height": height,
+        "resolution": f"{width}x{height}",
+        "fps": round(fps, 3), "video_codec": (video or {}).get("codec_name", "none"),
+        "pixel_format": (video or {}).get("pix_fmt"), "container": fmt.get("format_name", "unknown"),
         "file_size_bytes": path.stat().st_size, "has_audio": audio is not None,
         "audio_codec": audio.get("codec_name") if audio else None,
         "audio_channels": audio.get("channels") if audio else None,
@@ -199,6 +365,17 @@ def _local_whisper_model(cfg: dict[str, Any]) -> Path:
     return model_path
 
 
+def _audio_map(cfg: dict[str, Any]) -> str:
+    """Stream specifier de la pista de audio elegida (por defecto la primera)."""
+    try:
+        index = int(cfg.get("audio_stream_index", 0))
+    except (TypeError, ValueError) as exc:
+        raise ValueError("audio_stream_index debe ser un entero entre 0 y 32.") from exc
+    if not 0 <= index <= 32:
+        raise ValueError("audio_stream_index debe estar entre 0 y 32.")
+    return f"0:a:{index}"
+
+
 def _silence_intervals(path: Path, cfg: dict[str, Any], duration: float) -> list[dict[str, float]]:
     ffmpeg = executable("ffmpeg", cfg)
     if not ffmpeg:
@@ -207,7 +384,7 @@ def _silence_intervals(path: Path, cfg: dict[str, Any], duration: float) -> list
     minimum = float(cfg.get("silence_min_seconds", 0.6))
     if not -90 <= threshold <= 0 or not 0.1 <= minimum <= 30:
         raise ValueError("silence_threshold_db debe estar entre -90 y 0 y silence_min_seconds entre 0.1 y 30.")
-    result = run_command([ffmpeg, "-hide_banner", "-nostats", "-i", str(path), "-vn", "-af",
+    result = run_command([ffmpeg, "-hide_banner", "-nostats", "-i", str(path), "-map", _audio_map(cfg), "-vn", "-af",
                           f"silencedetect=noise={threshold:g}dB:d={minimum:g}", "-f", "null", "-"],
                          timeout=max(120, int(duration * 2)), output_limit=16 * 1024 * 1024)
     logs = result.stderr.decode("utf-8", errors="replace")
@@ -229,10 +406,17 @@ def _silence_intervals(path: Path, cfg: dict[str, Any], duration: float) -> list
 
 
 def transcribe_audio(path: Path, cfg: dict[str, Any], duration: float, video_hash: str | None = None) -> dict[str, Any]:
+    if str(cfg.get("whisper_device", "cpu")).lower() == "cuda":
+        with ResourceLease("video-vision-whisper"):
+            return _transcribe_audio_impl(path, cfg, duration, video_hash)
+    return _transcribe_audio_impl(path, cfg, duration, video_hash)
+
+
+def _transcribe_audio_impl(path: Path, cfg: dict[str, Any], duration: float, video_hash: str | None = None) -> dict[str, Any]:
     """Transcribe local audio in bounded, overlapping chunks; never downloads a model."""
     model_path = _local_whisper_model(cfg)
     model_key = hashlib.sha256((str(model_path) + str(model_path.stat().st_mtime_ns)).encode()).hexdigest()[:16]
-    audio_key = f"audio|{model_key}|{cfg.get('whisper_device')}|{cfg.get('whisper_compute_type')}|{cfg.get('whisper_cpu_threads')}|{cfg.get('audio_chunk_seconds')}|{cfg.get('silence_threshold_db')}|{cfg.get('silence_min_seconds')}"
+    audio_key = f"audio|{model_key}|{_audio_map(cfg)}|{cfg.get('whisper_device')}|{cfg.get('whisper_compute_type')}|{cfg.get('whisper_cpu_threads')}|{cfg.get('audio_chunk_seconds')}|{cfg.get('silence_threshold_db')}|{cfg.get('silence_min_seconds')}"
     if video_hash:
         cache = cache_path(video_hash, audio_key)
         if cache.is_file():
@@ -269,37 +453,49 @@ def transcribe_audio(path: Path, cfg: dict[str, Any], duration: float, video_has
                              cpu_threads=cpu_threads, num_workers=1, local_files_only=True)
         with tempfile.TemporaryDirectory(prefix="audio-chunk-", dir=CACHE_DIR) as temporary:
             work = Path(temporary)
-            for core_start in range(0, max(1, math.ceil(duration)), chunk_seconds):
+            total_chunks = max(1, math.ceil(duration / chunk_seconds))
+            for chunk_number, core_start in enumerate(range(0, max(1, math.ceil(duration)), chunk_seconds), 1):
+                _raise_if_cancelled()
                 core_end = min(duration, core_start + chunk_seconds)
                 if core_start >= duration:
                     break
+                _progress(chunk_number - 1, total_chunks, f"Preparando bloque {chunk_number} de {total_chunks}")
                 extract_start = max(0.0, core_start - (1.0 if core_start else 0.0))
                 extract_end = min(duration, core_end + 1.0)
                 wav_path = work / f"chunk-{core_start:09d}.wav"
                 run_command([ffmpeg, "-hide_banner", "-loglevel", "error", "-ss", f"{extract_start:.3f}",
-                             "-i", str(path), "-t", f"{extract_end-extract_start:.3f}", "-map", "0:a:0",
+                             "-i", str(path), "-t", f"{extract_end-extract_start:.3f}", "-map", _audio_map(cfg),
                              "-vn", "-ac", "1", "-ar", "16000", "-c:a", "pcm_s16le", "-y", str(wav_path)],
-                            timeout=max(120, int((extract_end - extract_start) * 4)), output_limit=1024 * 1024)
+                            timeout=max(120, int((extract_end - extract_start) * 4)), output_limit=1024 * 1024,
+                            status=(chunk_number - 1, total_chunks, f"Extrayendo audio del bloque {chunk_number} de {total_chunks}"))
                 detected, info = model.transcribe(str(wav_path), language=None, task="transcribe", beam_size=5,
                                                   vad_filter=True, condition_on_previous_text=False,
                                                   word_timestamps=False)
                 language = getattr(info, "language", None)
-                for segment in detected:
-                    text = str(getattr(segment, "text", "")).strip()
-                    start = extract_start + float(segment.start)
-                    end = extract_start + float(segment.end)
-                    midpoint = (start + end) / 2
-                    # The 1-second overlap provides context at chunk edges; midpoint ownership
-                    # prevents duplicate text in the unified timeline.
-                    if text and core_start <= midpoint < core_end + (0.001 if core_end >= duration else 0):
-                        item: dict[str, Any] = {"start": round(max(0.0, start), 3), "end": round(min(duration, end), 3),
-                                                 "text": text, "speaker": None}
-                        if language:
-                            item["language"] = language
-                        avg_logprob = getattr(segment, "avg_logprob", None)
-                        if isinstance(avg_logprob, (float, int)):
-                            item["avg_logprob"] = round(float(avg_logprob), 3)
-                        segments.append(item)
+                heartbeat = _start_progress_heartbeat(
+                    chunk_number - 1, total_chunks, f"Whisper procesa el bloque {chunk_number} de {total_chunks}"
+                )
+                try:
+                    for segment in detected:
+                        _raise_if_cancelled()
+                        text = str(getattr(segment, "text", "")).strip()
+                        start = extract_start + float(segment.start)
+                        end = extract_start + float(segment.end)
+                        midpoint = (start + end) / 2
+                        # The 1-second overlap provides context at chunk edges; midpoint ownership
+                        # prevents duplicate text in the unified timeline.
+                        if text and core_start <= midpoint < core_end + (0.001 if core_end >= duration else 0):
+                            item: dict[str, Any] = {"start": round(max(0.0, start), 3), "end": round(min(duration, end), 3),
+                                                     "text": text, "speaker": None}
+                            if language:
+                                item["language"] = language
+                            avg_logprob = getattr(segment, "avg_logprob", None)
+                            if isinstance(avg_logprob, (float, int)):
+                                item["avg_logprob"] = round(float(avg_logprob), 3)
+                            segments.append(item)
+                finally:
+                    _stop_progress_heartbeat(heartbeat)
+                _progress(chunk_number, total_chunks, f"Bloque {chunk_number} de {total_chunks} completado")
                 del detected
         segments.sort(key=lambda item: (item["start"], item["end"]))
         # Capture detected language without retaining model/iterator objects.
@@ -351,6 +547,19 @@ def _synchronized_context(audio: dict[str, Any], frames: list[tuple[str, bytes]]
     return "\n".join(lines)
 
 
+def _append_audio_context(message: str, path: Path, cfg: dict[str, Any], meta: dict[str, Any],
+                          frames: list[tuple[str, bytes]], video_hash: str | None) -> str:
+    if not meta["has_audio"]:
+        return message + "\n\nEl vídeo no contiene pista de audio."
+    try:
+        audio = transcribe_audio(path, cfg, meta["duration_seconds"], video_hash)
+    except RuntimeError as exc:
+        _raise_if_cancelled()
+        # El análisis visual ya está hecho: no se pierde por no tener Whisper.
+        return message + f"\n\nNo se pudo transcribir el audio: {exc}"
+    return message + "\n" + _synchronized_context(audio, frames)
+
+
 def _parse_rate(rate: str) -> float:
     try:
         numerator, denominator = rate.split("/", 1)
@@ -392,11 +601,26 @@ def parse_time(value: str | float | int) -> float:
 
 
 def hash_file(path: Path) -> str:
+    stat = path.stat()
+    signature = (str(path.resolve()), stat.st_size, stat.st_mtime_ns)
+    with _VIDEO_HASH_LOCK:
+        cached = _VIDEO_HASH_CACHE.get(signature)
+    if cached is not None:
+        return cached
     digest = hashlib.sha256()
     with path.open("rb") as handle:
         for chunk in iter(lambda: handle.read(1024 * 1024), b""):
+            _raise_if_cancelled()
             digest.update(chunk)
-    return digest.hexdigest()
+    current = path.stat()
+    if (current.st_size, current.st_mtime_ns) != signature[1:]:
+        raise RuntimeError("El vídeo cambió mientras se calculaba su hash; vuelve a intentarlo.")
+    result = digest.hexdigest()
+    with _VIDEO_HASH_LOCK:
+        if len(_VIDEO_HASH_CACHE) >= 128:
+            _VIDEO_HASH_CACHE.pop(next(iter(_VIDEO_HASH_CACHE)))
+        _VIDEO_HASH_CACHE[signature] = result
+    return result
 
 
 def cache_path(video_hash: str, key: str) -> Path:
@@ -404,7 +628,59 @@ def cache_path(video_hash: str, key: str) -> Path:
     return CACHE_DIR / video_hash / f"{safe_key}.json"
 
 
-def _scene_times(path: Path, cfg: dict[str, Any], start: float, end: float) -> list[float]:
+def _load_cached_analysis(cache: Path) -> tuple[list[tuple[str, bytes]], list[float]] | None:
+    """Return (frames, scenes) from a cache file, or None if it is unusable.
+
+    Una caché truncada o de una versión anterior no debe romper el análisis:
+    se ignora y se vuelve a calcular.
+    """
+    try:
+        saved = json.loads(cache.read_text(encoding="utf-8"))
+        timestamps = saved.get("timestamps")
+        frame_paths = saved.get("frame_paths")
+        if not isinstance(timestamps, list) or not isinstance(frame_paths, list):
+            return None
+        if not timestamps or len(timestamps) != len(frame_paths):
+            return None
+        paths = [Path(str(item)) for item in frame_paths]
+        if not all(item.is_file() for item in paths):
+            return None
+        frames = [(str(stamp), item.read_bytes()) for stamp, item in zip(timestamps, paths)]
+        scenes = [float(value) for value in saved.get("scenes", []) if isinstance(value, (int, float))]
+        return frames, scenes
+    except (OSError, json.JSONDecodeError, TypeError, ValueError):
+        return None
+
+
+def _video_signature(path: Path) -> str:
+    """Content hash reused for cache identities."""
+    return hash_file(path)
+
+
+def _save_cached_frames(cache: Path, identity: str, frames: list[tuple[str, bytes]],
+                        scenes: list[float], **extra: Any) -> None:
+    frame_dir = CACHE_DIR / identity / "frames" / cache.stem
+    frame_dir.mkdir(parents=True, exist_ok=True)
+    paths: list[str] = []
+    for idx, (ts, data) in enumerate(frames):
+        # El nombre incluye los milisegundos completos para no colisionar entre minutos.
+        target = frame_dir / f"{int(round(parse_time(ts) * 1000)):09d}_{idx:02d}.jpg"
+        target.write_bytes(data)
+        paths.append(str(target))
+    cache.parent.mkdir(parents=True, exist_ok=True)
+    payload: dict[str, Any] = {
+        "timestamps": [stamp for stamp, _ in frames],
+        "frame_paths": paths,
+        "scenes": scenes,
+        "created": time.time(),
+        "identity": identity,
+    }
+    payload.update(extra)
+    cache.write_text(json.dumps(payload, indent=2), encoding="utf-8")
+
+
+def _scene_times(path: Path, cfg: dict[str, Any], start: float, end: float,
+                 progress_status: tuple[int, int, str] | None = None) -> list[float]:
     ffmpeg = executable("ffmpeg", cfg)
     if not ffmpeg:
         raise RuntimeError("No se encuentra ffmpeg. Instala FFmpeg y configúralo en PATH o usa video_configure para indicar su ruta.")
@@ -412,15 +688,14 @@ def _scene_times(path: Path, cfg: dict[str, Any], start: float, end: float) -> l
     vf = f"select='gt(scene,{threshold})',showinfo"
     cmd = [ffmpeg, "-hide_banner", "-nostats", "-ss", f"{start:.3f}", "-i", str(path), "-t", f"{end-start:.3f}",
            "-vf", vf, "-an", "-sn", "-dn", "-f", "null", "-"]
+    # El escaneo es más lento que tiempo real en equipos modestos; el límite
+    # crece con el intervalo (mínimo 3 min, máximo 1 h) en vez de ser fijo.
+    timeout = min(3600, max(180, int(max(1.0, end - start) * 4)))
     # Scene detection scans the compressed stream and keeps only timestamps in memory.
-    try:
-        proc = subprocess.run(cmd, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.PIPE,
-                             timeout=600, check=False, shell=False)
-    except FileNotFoundError as exc:
-        raise RuntimeError("No se encuentra ffmpeg.") from exc
-    except subprocess.TimeoutExpired as exc:
-        raise RuntimeError("La detección de escenas tardó más de 10 minutos.") from exc
-    logs = proc.stderr.decode("utf-8", errors="replace")[-16 * 1024 * 1024:]
+    proc = run_command(cmd, timeout=timeout, output_limit=16 * 1024 * 1024,
+                       check=False, status=progress_status)
+    logs = proc.stderr.decode("utf-8", errors="replace")
+    _raise_if_cancelled()
     times: list[float] = []
     for match in re.finditer(r"pts_time:\s*(-?\d+(?:\.\d+)?)", logs):
         t = start + float(match.group(1))
@@ -489,16 +764,59 @@ def _near_duplicate(left: tuple[int, bytes], right: tuple[int, bytes]) -> bool:
     return mean_delta < 3.0
 
 
-def extract_frames(path: Path, timestamps: list[float], cfg: dict[str, Any], resolution: int) -> list[tuple[str, bytes]]:
+def _split_jpeg_frames(data: bytes) -> list[bytes]:
+    frames: list[bytes] = []
+    position = 0
+    while True:
+        start = data.find(b"\xff\xd8", position)
+        if start < 0:
+            break
+        end = data.find(b"\xff\xd9", start + 2)
+        if end < 0:
+            break
+        frames.append(data[start:end + 2])
+        position = end + 2
+    return frames
+
+
+def extract_frames(path: Path, timestamps: list[float], cfg: dict[str, Any], resolution: int,
+                   source_fps: float | None = None,
+                   progress_status: tuple[int, int, str] | None = None) -> list[tuple[str, bytes]]:
     ffmpeg = executable("ffmpeg", cfg)
     if not ffmpeg:
         raise RuntimeError("No se encuentra ffmpeg.")
     width = max(128, min(2048, int(resolution)))
     frames: list[tuple[str, bytes]] = []
     signatures: list[tuple[int, bytes]] = []
+    _raise_if_cancelled()
+    if len(timestamps) > 1 and source_fps is not None and math.isfinite(source_fps) and source_fps > 0:
+        selected: dict[int, float] = {}
+        for stamp in timestamps:
+            selected.setdefault(max(0, round(stamp * source_fps)), stamp)
+        indices = sorted(selected)
+        expression = "+".join(f"eq(n\\,{index})" for index in indices)
+        result = run_command(
+            [ffmpeg, "-hide_banner", "-loglevel", "error", "-i", str(path),
+             "-vf", f"select='{expression}',scale='min({width},iw)':-2",
+             "-fps_mode", "passthrough", "-frames:v", str(len(indices)), "-q:v", "5",
+             "-f", "image2pipe", "-vcodec", "mjpeg", "pipe:1"],
+            timeout=120, output_limit=min(128 * 1024 * 1024, 16 * 1024 * 1024 * max(1, len(indices))),
+            status=progress_status,
+        )
+        for index, data in zip(indices, _split_jpeg_frames(result.stdout)):
+            _raise_if_cancelled()
+            signature = _perceptual_signature(data)
+            if signature is not None and any(_near_duplicate(signature, prior) for prior in signatures):
+                continue
+            if signature is not None:
+                signatures.append(signature)
+            frames.append((format_time(selected[index]), data))
+        return frames
     for stamp in timestamps:
+        _raise_if_cancelled()
         result = run_command([ffmpeg, "-hide_banner", "-loglevel", "error", "-ss", f"{stamp:.3f}", "-i", str(path),
-                             "-frames:v", "1", "-vf", f"scale='min({width},iw)':-2", "-q:v", "5", "-f", "image2pipe", "-vcodec", "mjpeg", "pipe:1"], timeout=120, output_limit=16 * 1024 * 1024)
+                             "-frames:v", "1", "-vf", f"scale='min({width},iw)':-2", "-q:v", "5", "-f", "image2pipe", "-vcodec", "mjpeg", "pipe:1"], timeout=120, output_limit=16 * 1024 * 1024,
+                            status=progress_status)
         data = result.stdout
         if not data:
             continue
@@ -534,17 +852,41 @@ def _summary(meta: dict[str, Any], frame_times: list[str], scenes: list[float], 
 
 
 def video_transcribe(args: dict[str, Any], cfg: dict[str, Any]) -> dict[str, Any]:
-    path = resolve_video(str(args.get("path", "")), cfg)
-    meta = get_metadata(path, cfg)
+    _raise_if_cancelled()
+    path = resolve_video(str(args.get("path", "")), cfg, allow_audio=True)
+    meta = get_metadata(path, cfg, allow_audio=True)
+    _progress(1, 3, "metadatos leídos")
     if not meta["has_audio"]:
+        subtitles = find_subtitles(path, cfg, meta["duration_seconds"])
+        if subtitles:
+            lines = ["El vídeo no contiene pista de audio; se muestran los subtítulos disponibles (laterales o incrustados)."]
+            lines.extend(f"[{format_time(item['start'])}–{format_time(item['end'])}] {item['text']}" for item in subtitles[:200])
+            _progress(3, 3, "subtítulos listos")
+            return tool_result("\n".join(lines))
+        _progress(3, 3, "sin audio")
         return tool_result("El vídeo no contiene una pista de audio.")
-    audio = transcribe_audio(path, cfg, meta["duration_seconds"], hash_file(path))
+    try:
+        audio = transcribe_audio(path, cfg, meta["duration_seconds"], hash_file(path))
+    except RuntimeError as exc:
+        _raise_if_cancelled()
+        subtitles = find_subtitles(path, cfg, meta["duration_seconds"])
+        if not subtitles:
+            raise
+        # Whisper es opcional: si no está instalado/configurado pero hay
+        # subtítulos laterales o incrustados, se devuelven como fuente textual.
+        lines = [f"Whisper no disponible ({exc}).",
+                 "Subtítulos detectados (fuente textual local, no Whisper):"]
+        lines.extend(f"[{format_time(item['start'])}–{format_time(item['end'])}] {item['text']}" for item in subtitles[:200])
+        _progress(3, 3, "subtítulos listos")
+        return tool_result("\n".join(lines))
+    _progress(2, 3, "transcripción lista")
     lines = ["Transcripción local con marcas temporales; no es diarización de hablantes.",
              f"Idioma detectado: {audio.get('language') or 'no determinado'} | Motor: {audio['transcription_backend']} | Modelo local: {audio['model']}"]
     lines.extend(f"[{format_time(item['start'])}–{format_time(item['end'])}] {item['text']}" for item in audio.get("segments", []))
     lines.append("\nSilencios detectados por FFmpeg (pueden coexistir con música o ambiente):")
     lines.extend(f"- {format_time(item['start'])}–{format_time(item['end'])}" for item in audio.get("silences", []))
     lines.append("\nClasificación de sonidos no verbales: no disponible (Whisper es reconocimiento de voz, no clasificador acústico).")
+    _progress(3, 3, "transcripción completada")
     return tool_result("\n".join(lines))
 
 
@@ -555,8 +897,10 @@ def video_info(args: dict[str, Any], cfg: dict[str, Any]) -> dict[str, Any]:
 
 
 def video_analyze(args: dict[str, Any], cfg: dict[str, Any]) -> dict[str, Any]:
+    _raise_if_cancelled()
     path = resolve_video(str(args.get("path", "")), cfg)
     meta = get_metadata(path, cfg)
+    _progress(1, 4, "metadatos leídos")
     requested_fps = float(args.get("fps", cfg["fps"]))
     resolution = int(args.get("resolution", cfg["resolution"]))
     token_budget = int(args.get("token_budget", cfg.get("token_budget", 8000)))
@@ -567,7 +911,7 @@ def video_analyze(args: dict[str, Any], cfg: dict[str, Any]) -> dict[str, Any]:
     if not 512 <= token_budget <= 65536:
         raise ValueError("token_budget debe estar entre 512 y 65536 tokens.")
     maximum = budget_max_frames(token_budget, resolution, maximum)
-    if requested_fps <= 0 or requested_fps > 30:
+    if not math.isfinite(requested_fps) or requested_fps <= 0 or requested_fps > 30:
         raise ValueError("fps debe estar entre 0 y 30.")
     if not 1 <= maximum <= 48:
         raise ValueError("max_frames debe estar entre 1 y 48.")
@@ -577,55 +921,32 @@ def video_analyze(args: dict[str, Any], cfg: dict[str, Any]) -> dict[str, Any]:
     key = f"full|{requested_fps}|{resolution}|{maximum}|{token_budget}|{cfg['scene_threshold']}"
     cache = cache_path(video_hash, key)
     CACHE_DIR.mkdir(parents=True, exist_ok=True)
-    if cache.is_file():
-        saved = json.loads(cache.read_text(encoding="utf-8"))
-        frame_paths = [Path(p) for p in saved.get("frame_paths", [])]
-        if len(frame_paths) == len(saved.get("timestamps", [])) and all(p.is_file() for p in frame_paths):
-            frames = [(ts, p.read_bytes()) for ts, p in zip(saved["timestamps"], frame_paths)]
-            message = _summary(meta, [t for t, _ in frames], saved.get("scenes", []), video_hash, token_budget, resolution)
-            if include_audio and meta["has_audio"]:
-                audio = transcribe_audio(path, cfg, meta["duration_seconds"], video_hash)
-                message += "\n" + _synchronized_context(audio, frames)
-            elif include_audio:
-                message += "\n\nEl vídeo no contiene pista de audio."
-            else:
-                message += "\n\nTranscripción omitida (audio_enabled/include_audio está desactivado)."
-            external_subtitles = find_external_subtitles(path)
-            if external_subtitles:
-                message += "\n\nSubtítulos externos detectados (fuente textual local, no Whisper):"
-                message += "\n" + "\n".join(
-                    f"- [{format_time(item['start'])}–{format_time(item['end'])}] {item['text']}"
-                    for item in external_subtitles[:200]
-                )
-            return tool_result(message, frames)
-    scenes = _scene_times(path, cfg, 0.0, meta["duration_seconds"])
+    cached = _load_cached_analysis(cache)
+    if cached is not None:
+        frames, scenes = cached
+        message = _summary(meta, [t for t, _ in frames], scenes, video_hash, token_budget, resolution)
+        if include_audio:
+            message = _append_audio_context(message, path, cfg, meta, frames, video_hash)
+        else:
+            message += "\n\nTranscripción omitida (audio_enabled/include_audio está desactivado)."
+        message = _append_subtitles(message, path, cfg, meta["duration_seconds"])
+        _progress(4, 4, "análisis completado")
+        return tool_result(message, frames)
+    scenes = _scene_times(path, cfg, 0.0, meta["duration_seconds"],
+                          (1, 4, "Detectando escenas con FFmpeg"))
+    _progress(2, 4, "escenas detectadas")
     stamps = choose_timestamps(meta["duration_seconds"], scenes, 0.0, meta["duration_seconds"], requested_fps, maximum)
-    frames = extract_frames(path, stamps, cfg, resolution)
-    frame_dir = CACHE_DIR / video_hash / "frames"
-    frame_dir.mkdir(parents=True, exist_ok=True)
-    paths: list[str] = []
-    for idx, (ts, data) in enumerate(frames):
-        target = frame_dir / f"{int(round(float(ts.split(':')[-1])*1000))}_{idx:02d}.jpg"
-        target.write_bytes(data)
-        paths.append(str(target))
-    cache.parent.mkdir(parents=True, exist_ok=True)
-    cache.write_text(json.dumps({"timestamps": [t for t, _ in frames], "frame_paths": paths, "scenes": scenes,
-                                 "created": time.time(), "video_hash": video_hash}, indent=2), encoding="utf-8")
+    frames = extract_frames(path, stamps, cfg, resolution, meta["fps"],
+                            (2, 4, "Extrayendo fotogramas con FFmpeg"))
+    _progress(3, 4, "fotogramas extraídos")
+    _save_cached_frames(cache, video_hash, frames, scenes, video_hash=video_hash)
     message = _summary(meta, [t for t, _ in frames], scenes, video_hash, token_budget, resolution)
-    if include_audio and meta["has_audio"]:
-        audio = transcribe_audio(path, cfg, meta["duration_seconds"], video_hash)
-        message += "\n" + _synchronized_context(audio, frames)
-    elif include_audio:
-        message += "\n\nEl vídeo no contiene pista de audio."
+    if include_audio:
+        message = _append_audio_context(message, path, cfg, meta, frames, video_hash)
     else:
         message += "\n\nTranscripción omitida (audio_enabled/include_audio está desactivado)."
-    external_subtitles = find_external_subtitles(path)
-    if external_subtitles:
-        message += "\n\nSubtítulos externos detectados (fuente textual local, no Whisper):"
-        message += "\n" + "\n".join(
-            f"- [{format_time(item['start'])}–{format_time(item['end'])}] {item['text']}"
-            for item in external_subtitles[:200]
-        )
+    message = _append_subtitles(message, path, cfg, meta["duration_seconds"])
+    _progress(4, 4, "análisis completado")
     return tool_result(message, frames)
 
 def _parse_timestamp_seconds(value: str) -> float:
@@ -713,17 +1034,122 @@ def parse_ass(text: str) -> list[dict[str, Any]]:
 
 
 def find_external_subtitles(path: Path) -> list[dict[str, Any]]:
+    """Busca subtítulos junto al vídeo: ``clip.srt`` y variantes ``clip.es.srt``."""
     for suffix, parser in ((".srt", parse_srt), (".vtt", parse_vtt), (".ass", parse_ass)):
-        candidate = path.with_suffix(suffix)
-        if candidate.is_file():
+        candidates = [path.with_suffix(suffix)]
+        try:
+            for item in sorted(path.parent.iterdir(), key=lambda p: p.name):
+                name = item.name
+                if name == path.stem + suffix:
+                    continue
+                if name.startswith(path.stem + ".") and name.endswith(suffix) and item.is_file():
+                    candidates.append(item)
+        except OSError:
+            pass
+        for candidate in candidates:
+            if not candidate.is_file():
+                continue
             try:
-                return parser(candidate.read_text(encoding="utf-8-sig"))
+                entries = parser(candidate.read_text(encoding="utf-8-sig"))
             except (OSError, UnicodeDecodeError):
                 continue
+            if entries:
+                return entries
     return []
 
 
+def _subtitle_streams(path: Path, cfg: dict[str, Any]) -> list[dict[str, Any]]:
+    """Pistas de subtítulo de texto del contenedor (sin OCR de subtítulos bitmap)."""
+    ffprobe = executable("ffprobe", cfg)
+    if not ffprobe:
+        return []
+    result = run_command(
+        [ffprobe, "-v", "error", "-select_streams", "s", "-show_streams", "-of", "json", str(path)],
+        timeout=45,
+    )
+    try:
+        probe = json.loads(result.stdout.decode("utf-8", errors="strict"))
+    except (UnicodeDecodeError, json.JSONDecodeError):
+        return []
+    streams = probe.get("streams", [])
+    return [
+        stream for stream in streams
+        if stream.get("codec_type") == "subtitle"
+        and str(stream.get("codec_name", "")) in TEXT_SUBTITLE_CODECS
+        and isinstance(stream.get("index"), int)
+    ]
+
+
+def find_embedded_subtitles(path: Path, cfg: dict[str, Any], duration: float | None = None) -> list[dict[str, Any]]:
+    """Extrae a SRT la primera pista de subtítulos de texto incrustada en el vídeo."""
+    try:
+        streams = _subtitle_streams(path, cfg)
+    except (OSError, RuntimeError, subprocess.SubprocessError):
+        _raise_if_cancelled()
+        return []
+    ffmpeg = executable("ffmpeg", cfg)
+    if not ffmpeg or not streams:
+        return []
+    try:
+        stat = path.stat()
+    except OSError:
+        return []
+    span = float(duration) if duration and duration > 0 else 60.0
+    timeout = int(min(900, max(120, span * 2)))
+    for stream in streams:
+        _raise_if_cancelled()
+        index = int(stream["index"])
+        key = (str(path), index, stat.st_size, stat.st_mtime_ns)
+        if key in _EMBEDDED_SUBTITLE_CACHE:
+            return _EMBEDDED_SUBTITLE_CACHE[key]
+        try:
+            result = run_command(
+                [ffmpeg, "-hide_banner", "-nostdin", "-loglevel", "error", "-i", str(path),
+                 "-map", f"0:{index}", "-c:s", "srt", "-f", "srt", "pipe:1"],
+                timeout=timeout,
+                output_limit=32 * 1024 * 1024,
+            )
+        except (OSError, RuntimeError, subprocess.SubprocessError):
+            _raise_if_cancelled()
+            continue
+        entries = parse_srt(result.stdout.decode("utf-8", errors="replace"))
+        if entries:
+            for item in entries:
+                item["source"] = "embedded_subtitle"
+                item["stream"] = index
+            _EMBEDDED_SUBTITLE_CACHE[key] = entries
+            return entries
+    return []
+
+
+def find_subtitles(path: Path, cfg: dict[str, Any], duration: float | None = None) -> list[dict[str, Any]]:
+    """Subtítulos laterales primero; si no hay, pista incrustada de texto."""
+    entries = find_external_subtitles(path)
+    if entries:
+        return entries
+    return find_embedded_subtitles(path, cfg, duration)
+
+
+def _append_subtitles(message: str, path: Path, cfg: dict[str, Any], duration: float | None = None) -> str:
+    subtitles = find_subtitles(path, cfg, duration)
+    if not subtitles:
+        return message
+    message += "\n\nSubtítulos detectados (fuente textual local, no Whisper):"
+    message += "\n" + "\n".join(
+        f"- [{format_time(item['start'])}–{format_time(item['end'])}] {item['text']}"
+        for item in subtitles[:200]
+    )
+    return message
+
+
 def transcribe_interval(path: Path, cfg: dict[str, Any], start: float, end: float) -> dict[str, Any]:
+    if str(cfg.get("whisper_device", "cpu")).lower() == "cuda":
+        with ResourceLease("video-vision-whisper"):
+            return _transcribe_interval_impl(path, cfg, start, end)
+    return _transcribe_interval_impl(path, cfg, start, end)
+
+
+def _transcribe_interval_impl(path: Path, cfg: dict[str, Any], start: float, end: float) -> dict[str, Any]:
     model_path = _local_whisper_model(cfg)
     try:
         from faster_whisper import WhisperModel
@@ -734,11 +1160,12 @@ def transcribe_interval(path: Path, cfg: dict[str, Any], start: float, end: floa
         raise RuntimeError("No se encuentra ffmpeg para recortar el intervalo.")
     duration = max(0.0, end - start)
     segments: list[dict[str, Any]] = []
+    CACHE_DIR.mkdir(parents=True, exist_ok=True)
     with tempfile.TemporaryDirectory(prefix="video-detail-audio-", dir=CACHE_DIR) as temporary:
         wav_path = Path(temporary) / "interval.wav"
         run_command(
             [ffmpeg, "-hide_banner", "-loglevel", "error", "-ss", f"{start:.3f}", "-i", str(path),
-             "-t", f"{duration:.3f}", "-map", "0:a:0", "-vn", "-ac", "1", "-ar", "16000",
+             "-t", f"{duration:.3f}", "-map", _audio_map(cfg), "-vn", "-ac", "1", "-ar", "16000",
              "-c:a", "pcm_s16le", "-y", str(wav_path)],
             timeout=max(120, int(duration * 4)),
             output_limit=1024 * 1024,
@@ -755,15 +1182,22 @@ def transcribe_interval(path: Path, cfg: dict[str, Any], start: float, end: floa
                                           beam_size=5, vad_filter=True,
                                           condition_on_previous_text=False, word_timestamps=False)
         language = getattr(info, "language", None)
-        for segment in detected:
-            text = str(getattr(segment, "text", "")).strip()
-            if text:
-                item = {"start": round(start + float(segment.start), 3),
-                        "end": round(start + float(segment.end), 3),
-                        "text": text, "source": "whisper"}
-                if language:
-                    item["language"] = language
-                segments.append(item)
+        heartbeat = _start_progress_heartbeat(0, 1, "Whisper está transcribiendo el intervalo")
+        try:
+            for segment in detected:
+                _raise_if_cancelled()
+                text = str(getattr(segment, "text", "")).strip()
+                if text:
+                    item = {"start": round(start + float(segment.start), 3),
+                            "end": round(start + float(segment.end), 3),
+                            "text": text, "source": "whisper"}
+                    if language:
+                        item["language"] = language
+                    segments.append(item)
+        finally:
+            _stop_progress_heartbeat(heartbeat)
+        _raise_if_cancelled()
+        _progress(1, 1, "transcripción del intervalo completada")
         del model
     segments.sort(key=lambda item: (item["start"], item["end"]))
     return {"segments": segments, "language": language,
@@ -772,8 +1206,10 @@ def transcribe_interval(path: Path, cfg: dict[str, Any], start: float, end: floa
 
 
 def video_detail(args: dict[str, Any], cfg: dict[str, Any]) -> dict[str, Any]:
+    _raise_if_cancelled()
     path = resolve_video(str(args.get("path", "")), cfg)
     meta = get_metadata(path, cfg)
+    _progress(1, 3, "metadatos leídos")
     start = parse_time(args.get("start", 0))
     end = parse_time(args.get("end", meta["duration_seconds"]))
     if end <= start or end > meta["duration_seconds"] + 0.01:
@@ -792,18 +1228,32 @@ def video_detail(args: dict[str, Any], cfg: dict[str, Any]) -> dict[str, Any]:
     if not 0 < fps <= 15 or not 1 <= maximum <= 32 or not 128 <= resolution <= 2048:
         raise ValueError("fps debe ser 0–15, max_frames 1–32 y resolution 128–2048.")
     maximum = budget_max_frames(token_budget, resolution, maximum)
-    scenes = _scene_times(path, cfg, start, end)
-    stamps = choose_timestamps(meta["duration_seconds"], scenes, start, end, fps, maximum)
-    frames = extract_frames(path, stamps, cfg, resolution)
+    signature = _video_signature(path)
+    video_hash = hash_file(path)
+    key = f"detail-v2|{start:.3f}|{end:.3f}|{fps:g}|{resolution}|{maximum}|{token_budget}|{cfg['scene_threshold']}"
+    cache = cache_path(video_hash, key)
+    CACHE_DIR.mkdir(parents=True, exist_ok=True)
+    cached = _load_cached_analysis(cache)
+    if cached is not None:
+        frames, scenes = cached
+    else:
+        scenes = _scene_times(path, cfg, start, end,
+                              (1, 3, "Detectando escenas con FFmpeg"))
+        stamps = choose_timestamps(meta["duration_seconds"], scenes, start, end, fps, maximum)
+        frames = extract_frames(path, stamps, cfg, resolution, meta["fps"],
+                                (1, 3, "Extrayendo fotogramas con FFmpeg"))
+        _save_cached_frames(cache, video_hash, frames, scenes,
+                            interval=[start, end], fps=fps, resolution=resolution)
+    _progress(2, 3, "fotogramas listos")
     estimated = len(frames) * estimate_tokens_per_frame(resolution)
     subtitle_entries = [
-        item for item in find_external_subtitles(path)
+        item for item in find_subtitles(path, cfg, meta["duration_seconds"])
         if item["end"] >= start and item["start"] <= end
     ]
     interval_context = []
     if subtitle_entries:
         interval_context.append(
-            "Subtítulos externos detectados (fuente textual local, no Whisper):"
+            "Subtítulos detectados en el intervalo (laterales o incrustados, fuente textual local):"
         )
         interval_context.extend(
             f"- [{format_time(item['start'])}–{format_time(item['end'])}] {item['text']}"
@@ -820,6 +1270,7 @@ def video_detail(args: dict[str, Any], cfg: dict[str, Any]) -> dict[str, Any]:
                 for item in interval_audio["segments"]
             )
         except RuntimeError as exc:
+            _raise_if_cancelled()
             interval_context.append(f"No se pudo transcribir el intervalo: {exc}")
     elif include_audio:
         interval_context.append("El vídeo no contiene pista de audio.")
@@ -829,27 +1280,43 @@ def video_detail(args: dict[str, Any], cfg: dict[str, Any]) -> dict[str, Any]:
            "Observa las imágenes adjuntas y distingue movimiento visible de lo que no se puede inferir entre muestras.")
     if interval_context:
         msg += "\n\n" + "\n".join(interval_context)
+    _progress(3, 3, "detalle completado")
     return tool_result(msg, frames)
 
 
 def video_frame(args: dict[str, Any], cfg: dict[str, Any]) -> dict[str, Any]:
     path = resolve_video(str(args.get("path", "")), cfg)
     meta = get_metadata(path, cfg)
+    _progress(1, 2, "metadatos leídos")
     stamp = parse_time(args.get("time", 0))
     if stamp >= meta["duration_seconds"]:
         raise ValueError(f"La marca de tiempo debe ser inferior a {meta['duration_seconds']} s.")
     resolution = int(args.get("resolution", cfg["resolution"]))
     if not 128 <= resolution <= 2048:
         raise ValueError("resolution debe estar entre 128 y 2048 píxeles.")
-    frames = extract_frames(path, [stamp], cfg, resolution)
+    frames = extract_frames(path, [stamp], cfg, resolution, meta["fps"],
+                            (1, 2, "Extrayendo fotograma con FFmpeg"))
     if not frames:
         raise RuntimeError("FFmpeg no pudo extraer un fotograma en esa marca de tiempo.")
+    _progress(2, 2, "fotograma extraído")
     return tool_result(f"Fotograma puntual en {frames[0][0]}; es una imagen fija, no una secuencia temporal.", frames)
+
+
+def _is_loopback_url(value: Any) -> bool:
+    try:
+        parsed = urlsplit(str(value))
+        return (parsed.scheme == "http" and parsed.hostname == "127.0.0.1"
+                and parsed.port is not None and parsed.username is None
+                and parsed.password is None and parsed.path in ("", "/")
+                and parsed.query == "" and parsed.fragment == "")
+    except ValueError:
+        return False
 
 
 def video_configure(args: dict[str, Any], cfg: dict[str, Any]) -> dict[str, Any]:
     allowed = {"fps", "resolution", "max_frames", "token_budget", "max_duration_seconds", "max_file_bytes", "scene_threshold",
-               "cache_days", "audio_enabled", "ffmpeg", "ffprobe", "llama_server_url", "whisper_model_path",
+               "cache_days", "audio_enabled", "audio_stream_index", "ffmpeg", "ffprobe", "llama_server_url",
+               "llama_backend_url", "whisper_model_path",
                "whisper_device", "whisper_compute_type", "whisper_cpu_threads", "audio_chunk_seconds",
                "silence_threshold_db", "silence_min_seconds"}
     updates = {k: v for k, v in args.items() if k in allowed}
@@ -901,17 +1368,19 @@ def video_configure(args: dict[str, Any], cfg: dict[str, Any]) -> dict[str, Any]
         raise ValueError("silence_threshold_db debe estar entre -90 y 0.")
     if "silence_min_seconds" in updates and not 0.1 <= float(updates["silence_min_seconds"]) <= 30:
         raise ValueError("silence_min_seconds debe estar entre 0.1 y 30.")
-    if "llama_server_url" in updates:
-        try:
-            parsed_url = urlsplit(str(updates["llama_server_url"]))
-            safe_loopback = (parsed_url.scheme == "http" and parsed_url.hostname == "127.0.0.1"
-                             and parsed_url.port is not None and parsed_url.username is None
-                             and parsed_url.password is None and parsed_url.path in ("", "/")
-                             and parsed_url.query == "" and parsed_url.fragment == "")
-        except ValueError:
-            safe_loopback = False
-        if not safe_loopback:
-            raise ValueError("Por seguridad, llama_server_url debe ser HTTP en 127.0.0.1 con un puerto, sin credenciales ni ruta adicional.")
+    if "audio_stream_index" in updates and not 0 <= int(updates["audio_stream_index"]) <= 32:
+        raise ValueError("audio_stream_index debe estar entre 0 y 32.")
+    for name in ("llama_server_url", "llama_backend_url"):
+        if name not in updates:
+            continue
+        value = str(updates[name]).strip()
+        if not value:
+            if name == "llama_backend_url":
+                updates[name] = ""
+                continue
+        if not _is_loopback_url(value):
+            raise ValueError(f"Por seguridad, {name} debe ser HTTP en 127.0.0.1 con un puerto, sin credenciales ni ruta adicional.")
+        updates[name] = value.rstrip("/")
     cfg.update(updates)
     save_config(cfg)
     return tool_result("Configuración guardada localmente:\n" + json.dumps(cfg, ensure_ascii=False, indent=2))
@@ -934,7 +1403,10 @@ def video_setup(cfg: dict[str, Any]) -> dict[str, Any]:
                 checks[name] = {"ok": False, "path": path, "message": str(exc)}
     base = str(cfg.get("llama_server_url", "http://127.0.0.1:8082")).rstrip("/")
     checks["llama_proxy"] = _http_check(base + "/health")
-    backend = base.replace(":8082", ":8080")
+    configured_backend = str(cfg.get("llama_backend_url", "")).strip().rstrip("/")
+    backend = configured_backend or base
+    checks["llama_backend_url"] = configured_backend or None
+    checks["llama_props_url"] = backend + "/props"
     raw_props = _http_check(backend + "/props")
     checks["llama_v1_models"] = _http_check(base + "/v1/models")
     props_data: dict[str, Any] = {}
@@ -951,6 +1423,10 @@ def video_setup(cfg: dict[str, Any]) -> dict[str, Any]:
             checks["llama_props"] = {"ok": False, "message": "El endpoint respondió, pero no devolvió props JSON legibles."}
     else:
         checks["llama_props"] = raw_props
+        if not configured_backend:
+            checks["llama_props"]["configuration_hint"] = (
+                "Si /props no está expuesto en el proxy, configura llama_backend_url con la URL loopback directa del backend."
+            )
     modalities = props_data.get("modalities", {}) if props_data else {}
     checks["model_loaded"] = bool(raw_props.get("ok") and props_data)
     checks["vision_ready"] = modalities.get("vision") if modalities else None
@@ -964,6 +1440,7 @@ def video_setup(cfg: dict[str, Any]) -> dict[str, Any]:
         "faster_whisper_installed": whisper_installed,
         "model_path_configured": bool(model_path and model_path.is_dir()),
         "model_path": str(model_path) if model_path else None,
+        "stream_index": int(cfg.get("audio_stream_index", 0)),
         "device": cfg.get("whisper_device", "cpu"),
         "compute_type": cfg.get("whisper_compute_type", "int8"),
         "chunk_seconds": cfg.get("audio_chunk_seconds", 300),
@@ -972,7 +1449,15 @@ def video_setup(cfg: dict[str, Any]) -> dict[str, Any]:
         "ready": bool(whisper_installed and model_path and model_path.is_dir()),
         "note": "Whisper se ejecuta localmente y nunca descarga modelos; Whisper y Qwen se procesan secuencialmente.",
     }
-    checks["status"] = "ready" if checks["ffmpeg"].get("ok") and checks["ffprobe"].get("ok") and checks["llama_proxy"].get("ok") else "needs_setup"
+    if str(cfg.get("whisper_device", "cpu")).lower() == "cuda" and checks["model_loaded"]:
+        checks["audio"]["warning"] = (
+            "Whisper en CUDA comparte la GPU con Qwen y puede agotar la VRAM; "
+            "en GPUs pequeñas usa cpu/int8 o libera Qwen antes de transcribir."
+        )
+    tools_ok = bool(checks["ffmpeg"].get("ok") and checks["ffprobe"].get("ok"))
+    proxy_ok = bool(checks["llama_proxy"].get("ok"))
+    checks["proxy_reachable"] = proxy_ok
+    checks["status"] = "needs_setup" if not tools_ok else ("ready" if proxy_ok else "ready_offline")
     return tool_result(json.dumps(checks, ensure_ascii=False, indent=2))
 
 
@@ -995,14 +1480,29 @@ def _pillow_check() -> dict[str, Any]:
 
 
 def clean_cache(cfg: dict[str, Any]) -> int:
-    """Remove only expired child entries under the dedicated cache directory."""
+    """Remove only expired video entries under the dedicated cache directory.
+
+    El modelo de Whisper se guarda por defecto dentro de la misma caché
+    (``models/faster-whisper-base``); no se debe borrar por antigüedad porque el
+    servidor no vuelve a descargarlo. Se protege ese subdirectorio y la ruta
+    configurada en ``whisper_model_path``.
+    """
     cutoff = time.time() - int(cfg.get("cache_days", 14)) * 86400
     removed = 0
     if not CACHE_DIR.exists():
         return 0
+    protected: list[Path] = [CACHE_DIR / "models"]
+    model_value = str(cfg.get("whisper_model_path", "")).strip()
+    if model_value:
+        protected.append(Path(model_value).expanduser().resolve(strict=False))
     for child in CACHE_DIR.iterdir():
         try:
             if child.is_symlink():
+                continue
+            resolved = child.resolve(strict=False)
+            # Protege el modelo aunque esté dentro de la caché o en una subcarpeta.
+            if any(resolved == item or item in resolved.parents or resolved in item.parents
+                   for item in protected):
                 continue
             if child.stat().st_mtime < cutoff:
                 if child.is_dir():
@@ -1017,17 +1517,18 @@ def clean_cache(cfg: dict[str, Any]) -> int:
 
 TOOL_DEFINITIONS = [
     {"name": "video_info", "description": "Obtiene metadatos locales del vídeo sin enviar imágenes al modelo.", "inputSchema": {"type": "object", "properties": {"path": {"type": "string", "description": "Ruta absoluta a un vídeo local autorizado."}}, "required": ["path"]}},
-    {"name": "video_transcribe", "description": "Extrae el audio con FFmpeg y transcribe localmente con faster-whisper; devuelve segmentos fechados y silencios detectados. Requiere un modelo Whisper local configurado.", "inputSchema": {"type": "object", "properties": {"path": {"type": "string"}}, "required": ["path"]}},
-    {"name": "video_analyze", "description": "Detecta cortes, devuelve fotogramas fechados y, si include_audio/audio_enabled está activado, sincroniza la transcripción local de Whisper con los fotogramas que caen dentro de cada intervalo hablado.", "inputSchema": {"type": "object", "properties": {"path": {"type": "string"}, "fps": {"type": "number", "description": "Cadencia objetivo de cobertura temporal (por defecto 0.2)."}, "resolution": {"type": "integer"}, "max_frames": {"type": "integer", "description": "Hasta el máximo configurado (predeterminado 8)."}, "token_budget": {"type": "integer", "description": "Presupuesto aproximado de tokens visuales (1 imagen como mínimo)."}, "include_audio": {"type": "boolean", "description": "Incluye transcripción y silencios; requiere faster-whisper y modelo local."}}, "required": ["path"]}},
+    {"name": "video_transcribe", "description": "Extrae el audio con FFmpeg y transcribe localmente con faster-whisper un vídeo o un audio suelto (WAV, MP3, M4A, AAC, FLAC, OGG, OPUS, WMA, AIFF); devuelve segmentos fechados y silencios detectados. Si Whisper no está disponible, devuelve subtítulos laterales o incrustados. Requiere un modelo Whisper local configurado.", "inputSchema": {"type": "object", "properties": {"path": {"type": "string", "description": "Ruta absoluta a un vídeo o audio local autorizado."}}, "required": ["path"]}},
+    {"name": "video_analyze", "description": "Detecta cortes, devuelve fotogramas fechados y, si include_audio/audio_enabled está activado, sincroniza la transcripción local de Whisper con los fotogramas que caen dentro de cada intervalo hablado. Añade subtítulos laterales o incrustados cuando existen.", "inputSchema": {"type": "object", "properties": {"path": {"type": "string"}, "fps": {"type": "number", "description": "Cadencia objetivo de cobertura temporal (por defecto 0.2)."}, "resolution": {"type": "integer"}, "max_frames": {"type": "integer", "description": "Hasta el máximo configurado (predeterminado 8)."}, "token_budget": {"type": "integer", "description": "Presupuesto aproximado de tokens visuales (1 imagen como mínimo)."}, "include_audio": {"type": "boolean", "description": "Incluye transcripción y silencios; requiere faster-whisper y modelo local."}}, "required": ["path"]}},
     {"name": "video_detail", "description": "Muestrea un intervalo corto a más detalle; usa marcas HH:MM:SS o segundos.", "inputSchema": {"type": "object", "properties": {"path": {"type": "string"}, "start": {"type": ["string", "number"]}, "end": {"type": ["string", "number"]}, "include_audio": {"type": "boolean", "description": "Transcribe solo el intervalo local con faster-whisper."}, "fps": {"type": "number"}, "resolution": {"type": "integer"}, "max_frames": {"type": "integer"}, "token_budget": {"type": "integer"}}, "required": ["path", "start", "end"]}},
     {"name": "video_frame", "description": "Extrae un fotograma fijo de una marca temporal y lo devuelve como imagen al modelo.", "inputSchema": {"type": "object", "properties": {"path": {"type": "string"}, "time": {"type": ["string", "number"]}, "resolution": {"type": "integer"}}, "required": ["path", "time"]}},
-    {"name": "video_configure", "description": "Actualiza configuración local: rutas autorizadas, FFmpeg, límites visuales, Whisper local (modelo/dispositivo/chunks), audio y endpoint de comprobación.", "inputSchema": {"type": "object", "properties": {"authorized_roots": {"type": "array", "items": {"type": "string"}}, "ffmpeg": {"type": "string"}, "ffprobe": {"type": "string"}, "fps": {"type": "number"}, "resolution": {"type": "integer"}, "max_frames": {"type": "integer"}, "token_budget": {"type": "integer"}, "max_duration_seconds": {"type": "integer"}, "max_file_bytes": {"type": "integer"}, "scene_threshold": {"type": "number"}, "cache_days": {"type": "integer"}, "audio_enabled": {"type": "boolean"}, "whisper_model_path": {"type": "string", "description": "Directorio local predescargado del modelo faster-whisper; no acepta descarga automática."}, "whisper_device": {"type": "string", "enum": ["cpu", "cuda"]}, "whisper_compute_type": {"type": "string", "enum": ["int8", "int8_float16", "float16", "float32"]}, "whisper_cpu_threads": {"type": "integer"}, "audio_chunk_seconds": {"type": "integer"}, "silence_threshold_db": {"type": "number"}, "silence_min_seconds": {"type": "number"}, "llama_server_url": {"type": "string"}}}},
+    {"name": "video_configure", "description": "Actualiza configuración local: rutas autorizadas, FFmpeg, límites visuales, Whisper local (modelo/dispositivo/chunks), pista de audio, subtítulos, audio y endpoints de comprobación.", "inputSchema": {"type": "object", "properties": {"authorized_roots": {"type": "array", "items": {"type": "string"}}, "ffmpeg": {"type": "string"}, "ffprobe": {"type": "string"}, "fps": {"type": "number"}, "resolution": {"type": "integer"}, "max_frames": {"type": "integer"}, "token_budget": {"type": "integer"}, "max_duration_seconds": {"type": "integer"}, "max_file_bytes": {"type": "integer"}, "scene_threshold": {"type": "number"}, "cache_days": {"type": "integer"}, "audio_enabled": {"type": "boolean"}, "audio_stream_index": {"type": "integer"}, "whisper_model_path": {"type": "string", "description": "Directorio local predescargado del modelo faster-whisper; no acepta descarga automática."}, "whisper_device": {"type": "string", "enum": ["cpu", "cuda"]}, "whisper_compute_type": {"type": "string", "enum": ["int8", "int8_float16", "float16", "float32"]}, "whisper_cpu_threads": {"type": "integer"}, "audio_chunk_seconds": {"type": "integer"}, "silence_threshold_db": {"type": "number"}, "silence_min_seconds": {"type": "number"}, "llama_server_url": {"type": "string"}, "llama_backend_url": {"type": "string"}}}},
     {"name": "video_setup", "description": "Comprueba FFmpeg/FFprobe, endpoints locales, Pillow y disponibilidad de faster-whisper/modelo local sin cargar inferencia.", "inputSchema": {"type": "object", "properties": {}}},
 ]
 
 
 def dispatch(name: str, args: dict[str, Any]) -> dict[str, Any]:
     cfg = load_config()
+    _raise_if_cancelled()
     try:
         if name == "video_info":
             return video_info(args, cfg)
@@ -1050,21 +1551,57 @@ def dispatch(name: str, args: dict[str, Any]) -> dict[str, Any]:
 
 
 def send(message: dict[str, Any]) -> None:
-    sys.stdout.write(json.dumps(message, ensure_ascii=False, separators=(",", ":")) + "\n")
-    sys.stdout.flush()
+    with _SEND_LOCK:
+        sys.stdout.write(json.dumps(message, ensure_ascii=False, separators=(",", ":")) + "\n")
+        sys.stdout.flush()
+
+
+def _handle_tool_call(request_id: Any, name: str, arguments: dict[str, Any], progress_token: Any) -> None:
+    """Ejecuta una herramienta en segundo plano para poder recibir cancelaciones."""
+    token = threading.Event()
+    with _ACTIVE_LOCK:
+        _ACTIVE_TASKS[request_id] = token
+    _CANCEL_VAR.set(token)
+    _PROGRESS_VAR.set((request_id, progress_token) if progress_token is not None else None)
+    try:
+        # Las herramientas pesadas (FFmpeg/Whisper) se serializan para no competir
+        # por CPU/disco ni pisar la misma caché; la cancelación se atiende igualmente.
+        with _TOOL_LOCK:
+            _raise_if_cancelled()
+            result = dispatch(name, arguments)
+        send({"jsonrpc": "2.0", "id": request_id, "result": result})
+    except Exception as exc:
+        send({"jsonrpc": "2.0", "id": request_id, "error": {"code": -32603, "message": str(exc)}})
+    finally:
+        _CANCEL_VAR.set(None)
+        _PROGRESS_VAR.set(None)
+        with _ACTIVE_LOCK:
+            _ACTIVE_TASKS.pop(request_id, None)
 
 
 def main() -> None:
     # Never write logs/debug text to stdout; stdout is the MCP transport.
     logging.basicConfig(stream=sys.stderr, level=logging.WARNING)
+    workers: list[threading.Thread] = []
     for line in sys.stdin:
         if not line.strip():
             continue
+        # Se reinicia en cada línea: una línea malformada no debe responder con
+        # el id de una petición anterior.
+        request_id = None
         try:
             request = json.loads(line)
             method = request.get("method")
             request_id = request.get("id")
-            if method == "notifications/initialized" or method == "notifications/cancelled":
+            if method == "notifications/initialized":
+                continue
+            if method == "notifications/cancelled":
+                params = request.get("params")
+                cancelled_id = params.get("requestId") if isinstance(params, dict) else None
+                with _ACTIVE_LOCK:
+                    token = _ACTIVE_TASKS.get(cancelled_id)
+                if token is not None:
+                    token.set()
                 continue
             if method == "initialize":
                 requested = request.get("params", {}).get("protocolVersion", "2025-03-26")
@@ -1077,15 +1614,32 @@ def main() -> None:
             elif method == "tools/list":
                 send({"jsonrpc": "2.0", "id": request_id, "result": {"tools": TOOL_DEFINITIONS}})
             elif method == "tools/call":
-                params = request.get("params", {})
-                result = dispatch(str(params.get("name", "")), params.get("arguments") or {})
-                send({"jsonrpc": "2.0", "id": request_id, "result": result})
+                params = request.get("params")
+                if not isinstance(params, dict):
+                    params = {}
+                arguments = params.get("arguments")
+                if not isinstance(arguments, dict):
+                    arguments = {}
+                progress_token = None
+                meta = params.get("_meta")
+                if isinstance(meta, dict):
+                    progress_token = meta.get("progressToken")
+                worker = threading.Thread(
+                    target=_handle_tool_call,
+                    args=(request_id, str(params.get("name", "")), arguments, progress_token),
+                    daemon=True,
+                )
+                workers.append(worker)
+                worker.start()
             elif request_id is not None:
                 send({"jsonrpc": "2.0", "id": request_id, "error": {"code": -32601, "message": f"Método no soportado: {method}"}})
         except Exception as exc:
             if 'request_id' in locals() and request_id is not None:
                 send({"jsonrpc": "2.0", "id": request_id, "error": {"code": -32603, "message": str(exc)}})
             request_id = None
+    # EOF: espera a que terminen las herramientas en curso antes de cerrar.
+    for worker in workers:
+        worker.join()
 
 
 if __name__ == "__main__":

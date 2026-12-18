@@ -16,7 +16,7 @@ import os
 
 from PIL import Image, ImageDraw, ImageFont, ImageStat
 
-from comun import cargar_proyecto, dirs, guardar_json, cargar_json
+from comun import cargar_proyecto, dirs, guardar_json, cargar_json, natural_key
 
 BLANCO_STD = 6.0
 ESQUIRLA_PX = 200
@@ -28,6 +28,8 @@ def main():
     ap.add_argument("--proyecto", default=None)
     ap.add_argument("--max-alto-hoja", type=int, default=ALTO_AVISO)
     args = ap.parse_args()
+    if args.max_alto_hoja < 1:
+        raise SystemExit("--max-alto-hoja debe ser mayor que cero.")
 
     cfg = cargar_proyecto(args.proyecto)
     d = dirs(cfg)
@@ -35,12 +37,12 @@ def main():
 
     paneles, vacios, esquirlas, altos = [], [], [], []
     for pagina in rep["paginas"]:
-        if pagina.get("tipo") != "tira":
+        if pagina.get("tipo") not in {"tira", "pagina"}:
             continue
-        for s in pagina["recortes"]:
+        for s in pagina.get("recortes", []):
             ruta = os.path.join(d["cortes"], s["archivo"])
-            im = Image.open(ruta)
-            std = ImageStat.Stat(im.convert("L")).stddev[0]
+            with Image.open(ruta) as im:
+                std = ImageStat.Stat(im.convert("L")).stddev[0]
             if std < BLANCO_STD:
                 vacios.append(s["archivo"])
                 continue
@@ -51,36 +53,47 @@ def main():
                 altos.append((s["archivo"], s["h"]))
             paneles.append({"id": None, "archivo": s["archivo"],
                             "pagina": s["pagina"], "w": s["w"], "h": s["h"],
-                            "y0": s["y0"], "_img": im})
+                            "x0": s.get("x0", 0), "y0": s["y0"]})
 
-    paneles.sort(key=lambda x: (x["pagina"], x["archivo"]))
+    if not paneles:
+        raise SystemExit(
+            "No se detectaron paneles utilizables. Revisa cortes.json/cortes/ "
+            "o ajusta paneles_manual.json antes de generar hojas."
+        )
+
+    paneles.sort(key=lambda x: (natural_key(x["pagina"]), natural_key(x["archivo"])))
     for i, p in enumerate(paneles, 1):
         p["id"] = f"P{i:03d}"
 
     # --- hojas de contacto (3x3) ---
     items = []
     for p in paneles:
-        im = p["_img"]
         if p["h"] > args.max_alto_hoja:
-            n = 2
-            paso = p["h"] // n
-            for k in range(n):
-                top = k * paso
-                bot = p["h"] if k == n - 1 else (k + 1) * paso
-                items.append((p, im.crop((0, top, p["w"], bot)), k))
+            items.extend((p, k, 2) for k in range(2))
         else:
-            items.append((p, im, 0))
+            items.append((p, 0, 1))
 
     TW, PAD, COLS, ROWS = 400, 12, 3, 3
     por_hoja = COLS * ROWS
+    hojas_manifest = {}
     for si in range(0, len(items), por_hoja):
         trozo = items[si:si + por_hoja]
         thumbs = []
-        for p, im, k in trozo:
-            t = im.copy()
-            t.thumbnail((TW, 820), Image.Resampling.LANCZOS)
-            thumbs.append((p, t, k))
-        alto_fila = max(t.height for _, t, _ in thumbs) + 30
+        ids_hoja = []
+        for p, k, partes in trozo:
+            ruta = os.path.join(d["cortes"], p["archivo"])
+            with Image.open(ruta) as source:
+                if partes > 1:
+                    top = k * p["h"] // partes
+                    bot = p["h"] if k == partes - 1 else (k + 1) * p["h"] // partes
+                    tile = source.crop((0, top, p["w"], bot))
+                else:
+                    tile = source.copy()
+            tile.thumbnail((TW, 820), Image.Resampling.LANCZOS)
+            thumbs.append((p, tile, k, partes))
+            if p["id"] not in ids_hoja:
+                ids_hoja.append(p["id"])
+        alto_fila = max(t.height for _, t, _, _ in thumbs) + 30
         hoja = Image.new("RGB", (COLS * (TW + PAD) + PAD, ROWS * alto_fila + PAD),
                          (20, 20, 20))
         dr = ImageDraw.Draw(hoja)
@@ -88,23 +101,27 @@ def main():
             font = ImageFont.truetype("arial.ttf", 20)
         except Exception:
             font = ImageFont.load_default()
-        for i, (p, t, k) in enumerate(thumbs):
+        for i, (p, t, k, partes) in enumerate(thumbs):
             cx = PAD + (i % COLS) * (TW + PAD)
             cy = PAD + (i // COLS) * alto_fila
             hoja.paste(t, (cx + (TW - t.width) // 2, cy))
-            etiqueta = p["id"] + (f"/{k+1}" if (k or p["h"] > args.max_alto_hoja) else "")
+            etiqueta = p["id"] + (f"/{k+1}" if partes > 1 else "")
             dr.text((cx + 2, cy + t.height + 4), etiqueta,
                     fill=(255, 210, 60), font=font)
         n = si // por_hoja + 1
-        hoja.save(os.path.join(d["hojas"], f"sheet_{n:02d}.jpg"), quality=90)
+        nombre_hoja = f"sheet_{n:02d}.jpg"
+        hoja.save(os.path.join(d["hojas"], nombre_hoja), quality=90)
+        hojas_manifest[nombre_hoja] = ids_hoja
         print(f"hoja {n:02d}: {len(trozo)} paneles")
+    guardar_json(os.path.join(d["hojas"], "manifest.json"), {
+        "schema": "manga-sheets/v1",
+        "sheets": hojas_manifest,
+    })
 
     # --- guardar ---
     limpio = []
     for p in paneles:
-        q = {k: v for k, v in p.items() if not k.startswith("_")}
-        limpio.append(q)
-        del p["_img"]
+        limpio.append(p)
     guardar_json(os.path.join(d["raiz"], "paneles.json"), limpio)
     guardar_json(os.path.join(d["raiz"], "clasificacion.json"), {
         "ok": len(paneles), "vacios": vacios, "esquirlas": esquirlas,

@@ -11,21 +11,22 @@ from pathlib import Path
 from typing import Any, Callable
 
 PROFILE_DEFAULTS: dict[str, dict[str, float]] = {
-    "Neutral": {"exaggeration": 0.50, "cfg_weight": 0.50, "temperature": 0.80, "speed": 1.00},
-    "Feliz": {"exaggeration": 0.65, "cfg_weight": 0.35, "temperature": 0.90, "speed": 1.06},
-    "Triste": {"exaggeration": 0.55, "cfg_weight": 0.55, "temperature": 0.72, "speed": 0.90},
-    "Enfadado": {"exaggeration": 0.72, "cfg_weight": 0.30, "temperature": 0.92, "speed": 1.04},
-    "Sorprendido": {"exaggeration": 0.68, "cfg_weight": 0.35, "temperature": 0.90, "speed": 1.04},
-    "Asustado": {"exaggeration": 0.62, "cfg_weight": 0.45, "temperature": 0.86, "speed": 0.94},
-    "Emocionado": {"exaggeration": 0.76, "cfg_weight": 0.30, "temperature": 0.94, "speed": 1.10},
-    "Susurrante": {"exaggeration": 0.50, "cfg_weight": 0.50, "temperature": 0.76, "speed": 0.92},
-    "Dramático": {"exaggeration": 0.72, "cfg_weight": 0.30, "temperature": 0.76, "speed": 0.88},
-    "Humorístico": {"exaggeration": 0.66, "cfg_weight": 0.38, "temperature": 0.88, "speed": 1.02},
-    "Narrador de documentales": {"exaggeration": 0.48, "cfg_weight": 0.52, "temperature": 0.76, "speed": 0.96},
-    "Narrador de cuentos": {"exaggeration": 0.62, "cfg_weight": 0.42, "temperature": 0.82, "speed": 0.94},
+    "Neutral": {"exaggeration": 0.42, "cfg_weight": 0.62, "temperature": 0.74, "speed": 1.00},
+    "Feliz": {"exaggeration": 0.95, "cfg_weight": 0.30, "temperature": 0.98, "speed": 1.10},
+    "Triste": {"exaggeration": 0.78, "cfg_weight": 0.68, "temperature": 0.65, "speed": 1.00},
+    "Enfadado": {"exaggeration": 1.00, "cfg_weight": 0.28, "temperature": 0.98, "speed": 1.08},
+    "Sorprendido": {"exaggeration": 0.94, "cfg_weight": 0.30, "temperature": 1.05, "speed": 1.10},
+    "Asustado": {"exaggeration": 0.88, "cfg_weight": 0.48, "temperature": 0.95, "speed": 1.00},
+    "Emocionado": {"exaggeration": 1.08, "cfg_weight": 0.26, "temperature": 1.05, "speed": 1.14},
+    "Susurrante": {"exaggeration": 0.48, "cfg_weight": 0.62, "temperature": 0.70, "speed": 1.00},
+    "Dramático": {"exaggeration": 1.00, "cfg_weight": 0.30, "temperature": 0.68, "speed": 1.00},
+    "Humorístico": {"exaggeration": 0.92, "cfg_weight": 0.34, "temperature": 0.95, "speed": 1.05},
+    "Narrador de documentales": {"exaggeration": 0.42, "cfg_weight": 0.68, "temperature": 0.70, "speed": 1.00},
+    "Narrador de cuentos": {"exaggeration": 0.82, "cfg_weight": 0.44, "temperature": 0.80, "speed": 1.00},
 }
 EMOTIONS = tuple(PROFILE_DEFAULTS)
-PAUSE_MODES = {"Corta": 0.10, "Normal": 0.22, "Dramática": 0.55}
+AUTOMATIC_MODE = "Automático"
+PAUSE_MODES = {"Corta": 0.04, "Normal": 0.10, "Dramática": 0.32}
 
 DEFAULT_PREFERENCES: dict[str, Any] = {
     "voice": "Voz integrada",
@@ -47,19 +48,47 @@ DEFAULT_PREFERENCES: dict[str, Any] = {
     "chapter_queue": [],
     "seed": None,
     "pause_mode": "Normal",
-    "custom_pause": 0.22,
+    "custom_pause": 0.12,
     "director_enabled": False,
-    "director_endpoint": "http://127.0.0.1:8080/v1/chat/completions",
+    "director_endpoint": "http://127.0.0.1:8082/v1/chat/completions",
     "director_model": "qwen4",
     "release_tts_before_director": True,
     "avoid_gpu_overlap": True,
     "profiles": PROFILE_DEFAULTS,
 }
 
-DIRECTOR_SYSTEM_PROMPT = """Eres un director de narración para TTS en español latinoamericano. Analiza frase por frase la emoción, intención, cambios de intensidad, suspenso, tensión, humor, tristeza y sorpresa. Reconoce diálogos que ya estén escritos e identifica al hablante solo si el texto lo permite; si no, usa Narrador. No inventes voces ni atribuciones.
-Responde SOLO JSON válido, sin Markdown, con esta forma:
-{"segments":[{"text":"subcadena literal","emotion":"Neutral","intent":"...","direction":"...","speaker":"Narrador","intensity":0.65,"speed":1.0,"exaggeration":0.5,"cfg_weight":0.5,"temperature":0.8,"pause_after":0.22}]}
-Divide en frases o unidades narrativas cortas. La concatenación exacta de todos los campos text DEBE ser idéntica al texto de entrada, incluidos espacios, saltos de línea y puntuación. No resumas, corrijas, agregues, quites ni cambies caracteres; no inventes diálogos ni palabras. Las indicaciones son metadatos y nunca se agregan al texto hablado. Usa solo estos nombres de emoción: """ + ", ".join(EMOTIONS) + ". Clasifica con prudencia; no fuerces emoción donde no sea clara. Describe suspenso, tensión y humor en intent/direction cuando corresponda. intensity entre 0 y 1, speed entre 0.8 y 1.25, exaggeration entre 0.25 y 2, cfg_weight entre 0.2 y 1, temperature entre 0.2 y 1.5, pause_after entre 0 y 2 segundos."
+DIRECTOR_SYSTEM_PROMPT = """Eres un director de narración para TTS en español latinoamericano. Clasifica la emoción de cada fragmento de entrada. Identifica al hablante solo si el texto lo permite; si no, usa Narrador.
+Devuelve SOLO JSON válido, sin Markdown. Para cada objeto de entrada devuelve exactamente su mismo index, una emoción y los metadatos de hablante/intensidad/pausa; no copies ni reescribas el texto. Usa solo estas emociones: """ + ", ".join(EMOTIONS) + """. Nunca uses Narrador como emoción; si no hay una emoción clara, usa Neutral. No omitas ni dupliques índices. intensity va de 0 a 1 y pause_after de 0 a 2 segundos."""
+
+DIRECTOR_RESPONSE_FORMAT = {
+    "type": "json_schema",
+    "json_schema": {
+        "name": "voice_director_segments",
+        "strict": True,
+        "schema": {
+            "type": "object",
+            "properties": {
+                "segments": {
+                    "type": "array",
+                    "items": {
+                        "type": "object",
+                        "properties": {
+                            "index": {"type": "integer"},
+                            "emotion": {"type": "string", "enum": list(EMOTIONS)},
+                            "speaker": {"type": "string"},
+                            "intensity": {"type": "number"},
+                            "pause_after": {"type": "number"},
+                        },
+                        "required": ["index", "emotion", "speaker", "intensity", "pause_after"],
+                        "additionalProperties": False,
+                    },
+                },
+            },
+            "required": ["segments"],
+            "additionalProperties": False,
+        },
+    },
+}
 
 
 def load_preferences(path: Path) -> dict[str, Any]:
@@ -76,7 +105,7 @@ def load_preferences(path: Path) -> dict[str, Any]:
                         result["profiles"][name] = _validated_profile(values, PROFILE_DEFAULTS[name])
     except (OSError, ValueError, TypeError):
         pass
-    if result.get("profile") not in EMOTIONS:
+    if result.get("profile") not in (*EMOTIONS, AUTOMATIC_MODE):
         result["profile"] = "Neutral"
     if result.get("pause_mode") not in {*PAUSE_MODES, "Personalizada"}:
         result["pause_mode"] = "Normal"
@@ -115,7 +144,7 @@ def save_preferences(path: Path, values: dict[str, Any]) -> None:
 
 
 def _validated_profile(values: dict[str, Any], fallback: dict[str, float]) -> dict[str, float]:
-    bounds = {"exaggeration": (0.25, 2.0), "cfg_weight": (0.2, 1.0), "temperature": (0.2, 1.5), "speed": (0.8, 1.25)}
+    bounds = {"exaggeration": (0.25, 2.0), "cfg_weight": (0.2, 1.0), "temperature": (0.2, 1.5), "speed": (1.0, 1.25)}
     clean: dict[str, float] = {}
     for key, (low, high) in bounds.items():
         try:
@@ -126,7 +155,7 @@ def _validated_profile(values: dict[str, Any], fallback: dict[str, float]) -> di
     return clean
 
 
-def split_text_exact(text: str, max_chars: int = 300) -> list[str]:
+def split_text_exact(text: str, max_chars: int = 300, merge_phrases: bool = True) -> list[str]:
     """Separa frases/párrafos sin perder ni normalizar ningún carácter."""
     if not text:
         return []
@@ -156,6 +185,9 @@ def split_text_exact(text: str, max_chars: int = 300) -> list[str]:
             else:
                 cut += 1
             piece, remaining = remaining[:cut], remaining[cut:]
+            if not merge_phrases:
+                segments.append(piece)
+                continue
             if pending and len(pending) + len(piece) > max_chars:
                 segments.append(pending)
                 pending = ""
@@ -168,12 +200,31 @@ def split_text_exact(text: str, max_chars: int = 300) -> list[str]:
             if len(pending) >= max_chars:
                 segments.append(pending)
                 pending = ""
-        if pending and len(pending) + len(remaining) > max_chars:
+        if merge_phrases:
+            if pending and len(pending) + len(remaining) > max_chars:
+                segments.append(pending)
+                pending = ""
+            pending += remaining
+        elif remaining:
+            segments.append(remaining)
+    if merge_phrases:
+        if pending:
             segments.append(pending)
-            pending = ""
-        pending += remaining
-    if pending:
-        segments.append(pending)
+    else:
+        attached: list[str] = []
+        leading_whitespace = ""
+        for segment in segments:
+            if segment.isspace():
+                if attached:
+                    attached[-1] += segment
+                else:
+                    leading_whitespace += segment
+            else:
+                attached.append(leading_whitespace + segment)
+                leading_whitespace = ""
+        if leading_whitespace and attached:
+            attached[-1] += leading_whitespace
+        segments = attached
     # Vacíos/espacios solo se unen a un segmento cercano para conservar orden/texto.
     return segments
 
@@ -273,22 +324,38 @@ def validate_local_endpoint(endpoint: str) -> str:
     return value.rstrip("/")
 
 
-def _analyze_director_chunk(text: str, endpoint: str, model: str, timeout: int = 180) -> list[dict[str, Any]]:
+def _analyze_director_chunk(
+    source_segments: list[str], endpoint: str, model: str, timeout: int = 180,
+) -> list[dict[str, Any]]:
     """Analiza un bloque acotado mediante un endpoint OpenAI-compatible."""
     endpoint = validate_local_endpoint(endpoint)
     model = (model or "").strip()
     if not model:
         raise ValueError("Indica el nombre del modelo del director.")
-    if not text.strip():
+    if not source_segments or not any(segment.strip() for segment in source_segments):
         raise ValueError("Escribe texto antes de analizarlo.")
+    source_text = "".join(source_segments)
     request_body = {
         "model": model,
         "temperature": 0.1,
-        "max_tokens": 4096,
-        "response_format": {"type": "json_object"},
+        "max_tokens": 8192,
+        "reasoning_effort": "off",
+        "chat_template_kwargs": {
+            "reasoning_effort": "off",
+            "enable_thinking": False,
+            "preserve_thinking": False,
+        },
+        "response_format": DIRECTOR_RESPONSE_FORMAT,
         "messages": [
             {"role": "system", "content": DIRECTOR_SYSTEM_PROMPT},
-            {"role": "user", "content": "Analiza este texto. Debes conservarlo literalmente en los campos text:\n" + json.dumps(text, ensure_ascii=False)},
+            {
+                "role": "user",
+                "content": "Clasifica cada fragmento sin modificarlo. Devuelve cada índice exactamente una vez:\n"
+                + json.dumps(
+                    [{"index": index, "text": segment} for index, segment in enumerate(source_segments)],
+                    ensure_ascii=False,
+                ),
+            },
         ],
     }
     request = urllib.request.Request(endpoint, data=json.dumps(request_body, ensure_ascii=False).encode("utf-8"), headers={"Content-Type": "application/json"}, method="POST")
@@ -301,9 +368,39 @@ def _analyze_director_chunk(text: str, endpoint: str, model: str, timeout: int =
         except (json.JSONDecodeError, TypeError):
             match = re.search(r"\{.*\}", str(content), flags=re.S)
             if not match:
-                raise ValueError("La respuesta del director no contiene JSON.")
-            parsed = json.loads(match.group(0))
-        return _validate_segments(parsed, text)
+                raise RuntimeError("Qwen devolvió una respuesta sin JSON válido; no se generó audio.")
+            try:
+                parsed = json.loads(match.group(0))
+            except json.JSONDecodeError as exc:
+                raise RuntimeError(
+                    f"Qwen devolvió JSON incompleto o inválido: {exc}. No se generó audio; vuelve a intentarlo."
+                ) from exc
+        predictions = parsed.get("segments") if isinstance(parsed, dict) else None
+        if not isinstance(predictions, list) or len(predictions) != len(source_segments):
+            raise ValueError("El director no devolvió una clasificación para cada fragmento.")
+        by_index: dict[int, dict[str, Any]] = {}
+        for item in predictions:
+            if not isinstance(item, dict):
+                raise ValueError("El director devolvió un fragmento con formato inválido.")
+            index = item.get("index")
+            if isinstance(index, bool) or not isinstance(index, int) or not 0 <= index < len(source_segments):
+                raise ValueError("El director devolvió un índice de fragmento inválido.")
+            if index in by_index:
+                raise ValueError("El director repitió un índice de fragmento.")
+            by_index[index] = item
+        if set(by_index) != set(range(len(source_segments))):
+            raise ValueError("El director omitió uno o más índices de fragmento.")
+        segments = []
+        for index, source_segment in enumerate(source_segments):
+            item = by_index[index]
+            segments.append({
+                "text": source_segment,
+                "emotion": item.get("emotion"),
+                "speaker": item.get("speaker", "Narrador"),
+                "intensity": item.get("intensity", 0.65),
+                "pause_after": item.get("pause_after", 0.22),
+            })
+        return _validate_segments({"segments": segments}, source_text)
     except urllib.error.URLError as exc:
         raise RuntimeError(f"No pude conectar con el director en {endpoint}: {exc}") from exc
     except (KeyError, IndexError, TypeError, json.JSONDecodeError) as exc:
@@ -320,9 +417,21 @@ def analyze_with_director(
         raise ValueError("Indica el nombre del modelo del director.")
     if not text or not text.strip():
         raise ValueError("Escribe texto antes de analizarlo.")
-    chunks = split_text_exact(text, max_chars=2000)
-    if not chunks:
+    source_segments = split_text_exact(text, max_chars=300, merge_phrases=False)
+    if not source_segments:
         raise ValueError("No se pudo dividir el texto para analizarlo.")
+    chunks: list[list[str]] = []
+    current: list[str] = []
+    current_length = 0
+    for segment in source_segments:
+        if current and (len(current) >= 5 or current_length + len(segment) > 1200):
+            chunks.append(current)
+            current = []
+            current_length = 0
+        current.append(segment)
+        current_length += len(segment)
+    if current:
+        chunks.append(current)
     combined: list[dict[str, Any]] = []
     for chunk in chunks:
         if cancel_check and cancel_check():

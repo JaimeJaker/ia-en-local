@@ -8,10 +8,13 @@ El objetivo es comprobar si el modelo alcanza **20-30 t/s** de generacion usando
 
 ```
 qwen4-lab/
+  preflight.ps1    comprueba binarios, modelo, mmproj, GPU, RAM, flags y puertos
   run_server.ps1   arranca llama-server con los parametros del test
   opencode_proxy.py proxy local con arranque bajo demanda y apagado por inactividad
   open_opencode_auto.ps1 abre OpenCode junto con el proxy y gestiona su ciclo de vida
+  start_qwen_console.ps1 lanzador de consola usado por Cargar Qwen4.bat
   test_opencode_proxy.py pruebas del proxy y del temporizador
+  test_lab_tools.py pruebas de chat, bench, agente y utilidades del proxy
   bench.py         mide TTFT, prefill, decode, VRAM y RAM; guarda JSON+CSV
   tune.py          barrido automatico de configuraciones
   chat.py          chat interactivo (streaming)
@@ -19,9 +22,13 @@ qwen4-lab/
   toolbench.py     banco de tool calling (valida nombre, JSON y argumentos)
   vision_test.py   prueba de vision (genera una imagen y pregunta colores)
   prompts.json     6 casos de prueba
+  INFORME_BASE_LLAMA_CPP.md  foto del estado del motor y del modelo
   results/         resultados de bench y tune
-  logs/            logs de llama-server
+  logs/            logs de llama-server y del proxy
 ```
+
+Todos los scripts de `qwen4-lab` usan solo la biblioteca estandar de Python: no hay
+`requirements.txt` ni que instalar nada (salvo `llama-server` y el modelo).
 
 Binarios y modelo (fuera del HDD, en el NVMe):
 
@@ -40,6 +47,19 @@ opencode.v2.jsonc    plantilla V2 (app de escritorio)
 opencode.v1.jsonc    plantilla V1 (CLI opencode-ai)
 opencode_mode.ps1    conmuta entre las dos
 ```
+
+## Comprobar antes de arrancar
+
+```powershell
+cd "F:\IA en local\qwen4-lab"
+powershell -ExecutionPolicy Bypass -File .\preflight.ps1
+```
+
+Revisa, sin cargar el modelo: el `llama-server.exe` y sus DLLs, que los dos shards
+del GGUF esten completos (el tamano exacto solo se exige al `UD-IQ2_XS`), el `mmproj`
+de vision, espacio en `C:`, VRAM libre, RAM, los flags que soporta el build y si los
+puertos 8080/8082 estan ocupados. Los puertos ocupados son un aviso, no un fallo:
+puede ser una instancia que ya esta corriendo.
 
 ## Arrancar el servidor
 
@@ -68,6 +88,7 @@ Parametros utiles:
 .\run_server.ps1 -Mtp 0                             # sin speculative decoding
 .\run_server.ps1 -Detach                            # sobrevive al cerrar la terminal
 .\run_server.ps1 -WebTools                          # herramientas para Llama Chat (ver seccion)
+.\run_server.ps1 -Model "C:\llm\models\otro.gguf"   # GGUF exacto (alias -ModelPath)
 ```
 
 Los perfiles `work` y `long` desactivan vision para ahorrar recursos; `fast` y el arranque sin
@@ -127,6 +148,23 @@ python tune.py --suite cache --dry-run  # solo imprime comandos
 
 Cada configuracion arranca el servidor, calienta, mide 3 runs de 192 tokens y lo para. Guarda `results/tune-<fecha>.csv` y `.json`, y muestra un resumen ordenado por velocidad.
 
+`tune.py` ya **no construye su propia linea de comandos**: lanza `run_server.ps1`
+con los overrides de cada configuracion, asi que el barrido usa los mismos flags
+que produccion (`--cache-reuse`, razonamiento, perfil, etc.). Por defecto lee
+`paths.local.json` para el `llama-server.exe` y el shard 1 del modelo; tambien
+acepta `--server` y `--model`. Opciones nuevas:
+
+```powershell
+python tune.py --suite cache --ctk q4_0 --ctv q4_0    # probar KV de 4 bits
+python tune.py --suite cache --cache-reuse 0          # sin reutilizacion de prompt
+python tune.py --suite cache --vision                 # deja vision activa
+python tune.py --suite cache --model "C:\ruta\otro.gguf"
+```
+
+Los resultados antiguos de `tune-*.csv` no son directamente comparables con los
+nuevos si cambian los flags de produccion; el CSV guarda `ctk`, `ctv` y
+`cache_reuse` para que se vea la diferencia.
+
 Duracion aproximada: 2-3 min por configuracion (carga del modelo incluida).
 
 ## Chat manual
@@ -135,6 +173,11 @@ Duracion aproximada: 2-3 min por configuracion (carga del modelo incluida).
 python chat.py
 python chat.py --effort low
 ```
+
+Todos los clientes de este laboratorio (`chat.py`, `agent.py`, `bench.py`,
+`toolbench.py`, `vision_test.py`) aceptan `--base-url`. Por defecto apuntan al backend
+directo `http://127.0.0.1:8080`; si solo tienes el proxy en marcha, usa
+`--base-url http://127.0.0.1:8082` y el proxy cargara el backend con la primera peticion.
 
 Comandos dentro del chat: `/exit`, `/reset`, `/effort off|low|high|xhigh`, `/temp 0.7`,
 `/img <ruta>` (adjunta una imagen al siguiente mensaje; requiere arrancar con `-Mmproj`).
@@ -155,6 +198,7 @@ python agent.py --root "F:\proyectos\miapp"      # limita el agente a esa carpet
 python agent.py --task "Lista los .py y dime cuantos hay"
 python agent.py --image "C:\ruta\captura.png"   # vision en el primer mensaje
 python agent.py --allow shell                    # arranca sin confirmar comandos
+python agent.py --allow web                      # habilita Internet solo en esta sesion
 ```
 
 | Herramienta | Que hace | Permiso por defecto |
@@ -164,9 +208,9 @@ python agent.py --allow shell                    # arranca sin confirmar comando
 | `buscar_texto` | regex en archivos (`include` glob) | permitido |
 | `escribir_archivo` | crea o anexa texto | **confirmar** |
 | `ejecutar_comando` | PowerShell, devuelve stdout/stderr/exit | **confirmar** |
-| `buscar_web` | DuckDuckGo, titulos y URLs | permitido |
-| `abrir_url` | descarga una pagina y quita el HTML (`crudo=true` para APIs/JSON) | permitido |
-| `clima` | tiempo actual y prevision en vivo (Open-Meteo) | permitido |
+| `buscar_web` | DuckDuckGo, titulos y URLs | **deshabilitado**; habilitar con `/allow web` |
+| `abrir_url` | descarga una pagina y quita el HTML (`crudo=true` para APIs/JSON) | **deshabilitado**; habilitar con `/allow web` |
+| `clima` | tiempo actual y prevision en vivo (Open-Meteo) | **deshabilitado**; habilitar con `/allow web` |
 
 La confirmacion muestra el comando o el archivo con sus primeras lineas y acepta:
 
@@ -178,8 +222,8 @@ Comandos de la sesion:
 
 | Comando | Efecto |
 |---|---|
-| `/allow` | permite todo el resto de la sesion |
-| `/allow shell` / `/allow write` | permite solo ese tipo |
+| `/allow` | permite todo el resto de la sesion, incluido el acceso externo |
+| `/allow shell` / `/allow write` / `/allow web` | permite solo ese tipo |
 | `/ask` | vuelve a pedir confirmacion |
 | `/tools` | tabla de herramientas y permisos actuales |
 | `/reset` | borra el historial |
@@ -190,6 +234,9 @@ Comandos de la sesion:
 Detalles de seguridad:
 
 - Todo se resuelve contra `--root`; leer o escribir fuera pide permiso aparte.
+- Las herramientas web/URL/clima no realizan solicitudes externas hasta que se habilite
+  `web` con `/allow web` o `--allow web`; `/allow` y `--allow all` tambien lo habilitan
+  explicitamente para esa sesion.
 - El prompt de sistema lleva la **fecha y hora local** (con desplazamiento UTC), asi que el modelo no
   necesita ejecutar `Get-Date` para responder la hora.
 - `clima` usa la API publica de Open-Meteo (geocodificacion + prevision), sin clave. Las peticiones
@@ -220,6 +267,11 @@ Hay dos OpenCode instalados en esta maquina y **no comparten formato de config**
 .\opencode_mode.ps1 v2     # app de escritorio / opencode2
 .\opencode_mode.ps1 v1     # CLI `opencode`
 ```
+
+El cambio copia la plantilla `opencode.v<Target>.jsonc` sobre `opencode.jsonc` (antes
+guarda un `.bak` con fecha). Por eso las plantillas deben estar sincronizadas con los
+bloques que uses (MCP, permisos, etc.): si la plantilla pierde un bloque, el script
+avisa y ese bloque desaparece de la config activa hasta restaurar el backup.
 
 **App de escritorio (V2, recomendado).** Ya esta activo el modo v2 y validado: el modelo aparece
 como `local/qwen4`.
@@ -259,6 +311,64 @@ del menu Inicio puede ser restaurado por el instalador y abrir la app directamen
 el proxy no se inicia. Se conserva **OpenCode (directo)** para abrir la app sin el proxy; ese
 modo no puede usar `local/qwen4` a menos que arranques el proxy por separado. El CLI V1 mantiene
 el flujo manual: arranca `run_server.ps1` directamente antes de usar `local/qwen4`.
+
+### Ver estado y velocidad en vivo
+
+`estado_modelo.py` consulta el proxy y `llama-server` sin dependencias externas y
+muestra modelo/cuantizacion, contexto, temperaturas y muestreo, VRAM/uso de GPU y,
+si hay una peticion activa, tokens de prompt/cache/generados y tokens por segundo:
+
+```powershell
+python "F:\IA en local\qwen4-lab\estado_modelo.py"          # foto + 2 s de muestreo
+python "F:\IA en local\qwen4-lab\estado_modelo.py" --muestreo 0  # solo foto
+python "F:\IA en local\qwen4-lab\estado_modelo.py" --seguir      # refresco continuo
+```
+
+Tambien se puede abrir con doble clic **`F:\IA en local\Estado Qwen4.bat`**
+(acceso directo **Estado Qwen4** en el escritorio): muestra la configuracion de
+arranque y actualiza cada segundo el estado, los tokens y los tok/s. El bloque
+de parametros (modelo, contexto, muestreo y flags) se repite cada 10 s para que
+no se pierda al desplazarse; se puede cambiar con `--cabecera-cada <segundos>`
+(0 = solo al inicio). No inicia ni detiene el modelo; si no esta cargado, abre
+OpenCode o `Cargar Qwen4.bat`.
+
+Tambien se pueden consultar a mano los endpoints locales:
+`http://127.0.0.1:8082/health` (estado del proxy), `http://127.0.0.1:8080/props`
+(configuracion del modelo), `http://127.0.0.1:8080/slots` (peticion activa y
+tokens) y `nvidia-smi` para GPU/VRAM. En el perfil `long` actual (128k, KV q4_0,
+cache 1024) lo normal es ~35-37 t/s en prompts cortos y ~19 t/s con el contexto
+lleno; el prefill a 6k ronda ~380 t/s y a 64-100k ~195 t/s.
+
+### Endpoints del proxy
+
+El proxy escucha en `127.0.0.1:8082` y reenvia todo lo demas a `llama-server` en
+`127.0.0.1:8080`. Opciones utiles de `opencode_proxy.py`:
+
+| Opcion | Defecto | Uso |
+|---|---|---|
+| `--listen-port` / `--backend-port` | 8082 / 8080 | puertos local y del backend |
+| `--profile` | `work` | perfil que pasa a `run_server.ps1` (`fast`, `work`, `long`) |
+| `--idle-seconds` | 300 | apagado del backend propio tras inactividad |
+| `--startup-timeout` | 900 | maxima espera a que `llama-server` este listo |
+| `--vision-mode` | `auto` | `auto` cambia a vision solo si la peticion trae imagen; `on`/`off` lo fijan |
+| `--owner-pid` | - | si ese proceso muere, el proxy se cierra y apaga el backend |
+| `--server-script` / `--server-exe` | obligatorios | ruta de `run_server.ps1` y del exe |
+
+Ademas de `/v1/*`, `/health`, `/props`, etc., el proxy expone endpoints de control
+(solo en `127.0.0.1`):
+
+| Endpoint | Efecto |
+|---|---|
+| `GET /health` | estado del proxy (`proxy: ok`, peticiones activas, modo vision, handoff) |
+| `GET /v1/models` | lista `qwen4` sin arrancar el backend |
+| `POST /_sleep` o `/_unload` | apaga el backend propiedad del proxy; `?wait=1` espera a que terminen las peticiones activas (409 si estan ocupadas) |
+| `POST /_handoff` | como `/_sleep`, pero ademas reserva Qwen para otra tarea pesada (p. ej. TTS/Chatterbox): bloquea nuevas peticiones de chat con HTTP 503 y caduca a las 6 h |
+| `POST /_resume` | recarga el backend y libera el handoff; si falla devuelve 503 |
+| `POST /_release` (o `/_handoff/release`) | libera la reserva **sin** recargar Qwen; la siguiente peticion lo arranca. Sirve para desbloquear a mano si un TTS se cerro sin llamar a `/_resume` |
+| `POST /_shutdown` | cierra el proxy y, si es suyo, apaga `llama-server` |
+
+Un backend arrancado a mano (no propiedad del proxy) se reutiliza pero el proxy no lo
+apaga; por eso `/_handoff` responde 409 con `external_backend` en ese caso.
 
 El `opencode.jsonc` del proyecto solo fija `"model": "local/qwen4"` y los permisos. Si quieres que
 `qwen4` sea el modelo por defecto **en todas partes**, anade tambien `"model": "local/qwen4"` al
@@ -582,6 +692,22 @@ herramienta y rellena los argumentos. Los dos primeros "fallos" eran del test (n
 > Nota: KV q4_0 reduce precision del cache de atencion. Para 32k/64k se puede mantener q8_0 sin coste
 > de memoria apreciable; a partir de 128k q4_0 es la unica forma de que quepa con cache razonable.
 
+## Pruebas
+
+Las pruebas no necesitan GPU ni `llama-server` (usan un backend falso para el proxy):
+
+```powershell
+cd "F:\IA en local\qwen4-lab"
+python -B -m unittest test_opencode_proxy test_lab_tools -v
+```
+
+`test_opencode_proxy.py` cubre el proxy: arranque bajo demanda, apagado por
+inactividad, vision automatica, streaming y handoff. `test_lab_tools.py` cubre
+utilidades sin red: recorte de historial, casos y metricas de bench, herramientas
+del agente (lectura, grep, escritura con permiso) y el PNG de `vision_test.py`.
+El script `check_all.ps1` de la raiz ejecuta automaticamente las pruebas de
+`qwen4-lab` junto con las del resto del monorepo.
+
 ## Criterios de exito
 
 - decode >= 20 t/s en prompt corto (reasoning off)
@@ -604,6 +730,7 @@ herramienta y rellena los argumentos. Los dos primeros "fallos" eran del test (n
 | Llama Chat no encuentra la carpeta | boton `Set working directory`: las herramientas usan el cwd del servidor. |
 | El servidor muere al cerrar la terminal | usar `-Detach` (proceso creado por WMI, independiente del shell). |
 | `local/qwen4` no aparece al cambiar de proyecto/chat | el bloque `providers` estaba solo en el config del proyecto; moverlo al global `%USERPROFILE%\.config\opencode\opencode.jsonc`. |
+| Qwen devuelve 503 "reservado para Chatterbox" | quedó un handoff de TTS sin cerrar; ejecuta `Invoke-RestMethod -Method Post http://127.0.0.1:8082/_release` o espera a que caduque la reserva (6 h). |
 
 ## Referencias
 

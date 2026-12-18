@@ -1,9 +1,8 @@
 $Candidates = @(
     $env:IA_LOCAL_ROOT,
-    'F:\IA en local',
-    $PWD.Path,
     $PSScriptRoot,
-    (Split-Path -Parent $PSScriptRoot)
+    (Split-Path -Parent $PSScriptRoot),
+    $PWD.Path
 ) | Where-Object { $_ }
 $RootDir = $null
 foreach ($Candidate in $Candidates) {
@@ -17,8 +16,13 @@ if (-not $RootDir) {
 }
 $PathsLocal = Join-Path $RootDir 'paths.local.json'
 $PathsExample = Join-Path $RootDir 'paths.example.json'
-$PathsFile = if (Test-Path -LiteralPath $PathsLocal) { $PathsLocal } else { $PathsExample }
-if (-not (Test-Path -LiteralPath $PathsFile)) {
-    throw "No encontré paths.local.json ni paths.example.json en $RootDir"
+$MachinePaths = Get-Content -LiteralPath $PathsExample -Raw | ConvertFrom-Json
+if (Test-Path -LiteralPath $PathsLocal) {
+    $LocalPaths = Get-Content -LiteralPath $PathsLocal -Raw | ConvertFrom-Json
+    if ($null -eq $LocalPaths -or $LocalPaths -is [array]) {
+        throw "La configuración local debe ser un objeto JSON: $PathsLocal"
+    }
+    foreach ($Property in $LocalPaths.PSObject.Properties) {
+        $MachinePaths | Add-Member -MemberType NoteProperty -Name $Property.Name -Value $Property.Value -Force
+    }
 }
-$MachinePaths = Get-Content -LiteralPath $PathsFile -Raw | ConvertFrom-Json

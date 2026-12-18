@@ -1,0 +1,16 @@
+node_modules
+dist
+.DS_Store
+.env
+
+# Ignore the output video from Git but not videos you import into src/.
+out
+
+# Copias locales de audio/fotos de cada render (se regeneran con puente.py).
+public/jobs
+
+# Junction local a .agents/skills; se versiona solo .agents/skills.
+.claude/skills
+
+# Temporales de guiones/voz
+tmp-tts/

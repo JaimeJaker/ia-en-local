@@ -14,6 +14,7 @@ Requisitos: el servidor local con visión activo. No usa APIs de pago.
 import argparse
 import base64
 import json
+import math
 import mimetypes
 import os
 import re
@@ -56,14 +57,17 @@ def data_uri(ruta):
 
 
 def extraer_json(texto):
-    ini = texto.find("{")
-    fin = texto.rfind("}")
-    if ini == -1 or fin == -1 or fin <= ini:
-        return None
-    try:
-        return json.loads(texto[ini:fin + 1])
-    except json.JSONDecodeError:
-        return None
+    decoder = json.JSONDecoder()
+    for index, character in enumerate(texto):
+        if character != "{":
+            continue
+        try:
+            value, _ = decoder.raw_decode(texto[index:])
+        except json.JSONDecodeError:
+            continue
+        if isinstance(value, dict):
+            return value
+    return None
 
 
 def pedir(url, modelo, prompt, imagen, temperatura, max_tokens):
@@ -124,25 +128,23 @@ def normalizar_lote(obj):
     return {"lineas": limpias} if limpias else None
 
 
-def ids_validos(cfg, d):
-    ids = set()
-    meta = os.path.join(d["build"], "paneles_meta.json")
-    if os.path.exists(meta):
-        try:
-            for pid in cargar_json(meta).keys():
-                ids.add(str(pid).upper())
-        except Exception:
-            pass
-    paneles_path = os.path.join(cfg["_raiz"], "paneles.json")
-    if os.path.exists(paneles_path):
-        try:
-            for panel in cargar_json(paneles_path):
-                pid = panel.get("id") if isinstance(panel, dict) else None
-                if pid:
-                    ids.add(str(pid).upper())
-        except Exception:
-            pass
-    return ids
+def ids_validos(cfg, d, hoja):
+    manifest_path = os.path.join(d["hojas"], "manifest.json")
+    if not os.path.isfile(manifest_path):
+        raise SystemExit(
+            "Falta hojas/manifest.json. Vuelve a ejecutar paneles.py para registrar los IDs por hoja."
+        )
+    try:
+        manifest = cargar_json(manifest_path)
+    except (OSError, json.JSONDecodeError) as exc:
+        raise SystemExit(f"No se puede leer {manifest_path}: {exc}") from exc
+    if not isinstance(manifest, dict) or manifest.get("schema") != "manga-sheets/v1":
+        raise SystemExit(f"Esquema inválido en {manifest_path}; vuelve a ejecutar paneles.py.")
+    sheets = manifest.get("sheets")
+    ids = sheets.get(hoja) if isinstance(sheets, dict) else None
+    if not isinstance(ids, list) or not ids or not all(isinstance(pid, str) for pid in ids):
+        raise SystemExit(f"No hay IDs de panel válidos para la hoja {hoja} en {manifest_path}.")
+    return {pid.upper() for pid in ids}
 
 
 def validar_lote(obj, validos):
@@ -151,6 +153,8 @@ def validar_lote(obj, validos):
     lineas = obj.get("lineas") or obj.get("lines") or obj.get("guion")
     if not isinstance(lineas, list) or not lineas:
         return "La respuesta no contiene una lista lineas no vacía."
+    if not 3 <= len(lineas) <= 6:
+        return "El lote debe contener entre 3 y 6 líneas."
     for index, linea in enumerate(lineas, start=1):
         if not isinstance(linea, dict):
             return f"La línea {index} no es un objeto."
@@ -162,6 +166,12 @@ def validar_lote(obj, validos):
             paneles = [paneles]
         if not paneles:
             return f"La línea {index} no referencia ningún panel."
+        if not isinstance(paneles, list) or not 1 <= len(paneles) <= 2:
+            return f"La línea {index} debe referenciar 1 o 2 paneles."
+        if any(not isinstance(pid, str) or not pid.strip() for pid in paneles):
+            return f"La línea {index} contiene un ID de panel vacío o inválido."
+        if len({str(pid).strip().upper().split("/")[0] for pid in paneles}) != len(paneles):
+            return f"La línea {index} repite el mismo panel."
         inventados = sorted({
             str(pid).strip().upper().split("/")[0]
             for pid in paneles
@@ -169,6 +179,13 @@ def validar_lote(obj, validos):
         })
         if inventados:
             return f"Panel(es) inexistente(s): {', '.join(inventados)}. Paneles válidos: {', '.join(sorted(validos))}"
+        if "pausa" in linea or "pause" in linea:
+            try:
+                pause = float(linea.get("pausa", linea.get("pause")))
+            except (TypeError, ValueError):
+                return f"La línea {index} tiene una pausa inválida."
+            if not math.isfinite(pause) or not 0.2 <= pause <= 0.8:
+                return f"La línea {index} debe tener una pausa entre 0.2 y 0.8."
     return None
 
 
@@ -186,10 +203,23 @@ def main():
 
     cfg = cargar_proyecto(args.proyecto)
     d = dirs(cfg)
-    hojas = sorted((f for f in os.listdir(d["hojas"]) if f.lower().endswith(".jpg")),
-                   key=natural_key)
+    manifest_path = os.path.join(d["hojas"], "manifest.json")
+    try:
+        manifest = cargar_json(manifest_path)
+    except (OSError, json.JSONDecodeError) as exc:
+        raise SystemExit(f"No se puede leer {manifest_path}: {exc}") from exc
+    if not isinstance(manifest, dict) or manifest.get("schema") != "manga-sheets/v1":
+        raise SystemExit(f"Esquema inválido en {manifest_path}; vuelve a ejecutar paneles.py.")
+    sheets = manifest.get("sheets")
+    if not isinstance(sheets, dict):
+        raise SystemExit(f"El mapa de hojas de {manifest_path} es inválido.")
+    hojas = sorted((name for name in sheets if isinstance(name, str)
+                    and name.lower().endswith(".jpg")), key=natural_key)
     if not hojas:
-        raise SystemExit(f"No hay hojas en {d['hojas']}. Ejecuta paneles.py primero.")
+        raise SystemExit(f"No hay hojas registradas en {manifest_path}. Ejecuta paneles.py primero.")
+    faltantes = [hoja for hoja in hojas if not os.path.isfile(os.path.join(d["hojas"], hoja))]
+    if faltantes:
+        raise SystemExit(f"Faltan hojas registradas en {manifest_path}: {', '.join(faltantes)}")
 
     desde = max(1, args.desde)
     hasta = args.hasta or len(hojas)
@@ -198,13 +228,19 @@ def main():
         if n < desde or n > hasta:
             continue
         destino = os.path.join(d["lotes"], f"lote_{n:02d}.json")
+        validos = ids_validos(cfg, d, hoja)
         if os.path.exists(destino) and not args.repetir:
-            print(f"lote {n:02d}: ya existe, se omite")
             try:
-                ultimas = cargar_json(destino).get("lineas", [])[-2:]
-            except Exception:
-                pass
-            continue
+                existente = cargar_json(destino)
+                error = validar_lote(existente, validos)
+                normalizado = normalizar_lote(existente) if error is None else None
+                if normalizado:
+                    ultimas = normalizado["lineas"][-2:]
+                    print(f"lote {n:02d}: ya existe y es válido para {hoja}, se omite")
+                    continue
+                print(f"lote {n:02d}: existe pero no valida contra {hoja}; se regenerará ({error or 'sin líneas utilizables'})")
+            except (OSError, json.JSONDecodeError) as exc:
+                print(f"lote {n:02d}: no se pudo leer; se regenerará ({exc})")
 
         contexto = ""
         if ultimas:
@@ -218,7 +254,6 @@ def main():
 
         print(f"lote {n:02d}: {hoja} ...", end="", flush=True)
         imagen = data_uri(os.path.join(d["hojas"], hoja))
-        validos = ids_validos(cfg, d)
         prompt_actual = prompt
         obj = None
         seg = 0.0

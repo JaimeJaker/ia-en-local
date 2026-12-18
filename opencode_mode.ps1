@@ -36,6 +36,20 @@ if (Test-Path $active) {
   $backup = Join-Path $root ("opencode.jsonc.bak-" + (Get-Date -Format "yyyyMMdd-HHmmss"))
   Copy-Item $active $backup -Force
   "Backup: $backup"
+
+  # Aviso: copiar la plantilla borra los bloques que solo esten en la config activa
+  # (tipicamente "mcp" o "providers"). El backup permite recuperarlos.
+  $activeTxt = Get-Content $active -Raw
+  $srcTxt = Get-Content $src -Raw
+  $keys = @("mcp")
+  if ($Target -eq "v2") {
+    $keys += @("providers", "permissions")
+  }
+  foreach ($key in $keys) {
+    if ($activeTxt -match ('"' + $key + '"') -and $srcTxt -notmatch ('"' + $key + '"')) {
+      Write-Warning "La config activa tiene '$key' y la plantilla no: se perdera al cambiar de modo (backup: $backup)."
+    }
+  }
 }
 
 Copy-Item $src $active -Force

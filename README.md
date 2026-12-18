@@ -7,19 +7,73 @@ Este proyecto reúne una configuración de OpenCode para usar **Qwen4 en local**
 - [Arquitectura](#arquitectura)
 - [Estudio de vídeo](#crear-videos-con-manim)
 - [Estudio manga](#estudio-manga)
+- [Estudio Remotion](#estudio-remotion)
 - [Voz TTS](#voz-tts-local)
 - [Puertos y entornos locales](#puertos-y-entornos-locales)
 - [Verificación global](#verificación-global)
+
+## Guía diaria del usuario
+
+Consulta [FLUJO_USUARIO.md](FLUJO_USUARIO.md) para seguir el flujo recomendado:
+planificación con Qwen4, generación de voz, render manga/Manim, revisión
+visual y QA final.
+
+## Orquestador local
+
+El script raíz `estudio_local.py` ofrece una entrada común para diagnóstico, manifiestos y control de calidad:
+
+```powershell
+python .\estudio_local.py diagnose
+python .\estudio_local.py init --type manga --source "F:\proyecto-manga\proyecto.json" --output "F:\proyecto-manga"
+python .\estudio_local.py validate "F:\proyecto-manga"
+python .\estudio_local.py status "F:\proyecto-manga"
+python .\estudio_local.py stage "F:\proyecto-manga" render done --details '{"perfil":"1080p30"}'
+python .\estudio_local.py artifact-add "F:\proyecto-manga" final "build\final\video.mp4" --kind video --hash
+python .\estudio_local.py qa-project "F:\proyecto-manga" --width 1920 --height 1080 --fps 30
+python .\estudio_local.py qa "F:\proyecto-manga\build\final\video.mp4" --width 1920 --height 1080 --fps 30
+python .\estudio_local.py ocr "F:\proyecto-manga\hojas\panel_001.png" --language spa
+```
+
+Si `init` no recibe `--output`, guarda el manifiesto en la carpeta fuente cuando
+`--source` sea un directorio, o en la carpeta padre cuando sea un archivo. El
+archivo fuente nunca se usa como destino. Los proyectos pueden guardar
+`proyecto.local.json` con esquema `local-media-project/v1`. Los timelines
+compartidos usan `local-timeline/v1` y los renders producen
+`*_render_report.json` con resolución, FPS, duración, audio y hallazgos.
+`status` informa etapas y artefactos ausentes o modificados. `artifact-add`
+registra fingerprints de tamaño/fecha y `--hash` calcula SHA-256 cuando se
+solicita explícitamente; las rutas relativas se interpretan desde el manifiesto.
+`stage` actualiza el estado de una etapa y `qa-project` valida los artefactos
+registrados sin ejecutar los pipelines.
+
+`diagnose` presenta procesos como `active`, `inactive` o `unknown`; `unknown`
+significa que el proceso no puede identificarse con fiabilidad y no equivale a
+un modelo detenido. `VIDEO_FFMPEG` y `VIDEO_FFPROBE` permiten configurar los
+ejecutables: si un override existe pero apunta a una ruta inválida, el
+diagnóstico lo informa en vez de seleccionar otro binario en silencio.
+El OCR busca Tesseract en `PATH` o en la variable `TESSERACT_CMD`; el idioma
+solicitado debe estar instalado (por ejemplo, `spa` o `spa+eng`).
+
+Las pruebas aisladas de estas utilidades se ejecutan con:
+
+```powershell
+python -B -m unittest -v test_compartido.py
+```
 
 ## Contenido del proyecto
 
 | Ruta | Función |
 |---|---|
 | `opencode.jsonc` | Configuración activa de OpenCode V2: modelo predeterminado `local/qwen4` y MCP local `video-vision`. |
-| `.opencode/commands/` | Comandos `/watch-video` y `/setup-video-vision`. |
+| `.opencode/commands/` | Comandos `/watch-video`, `/setup-video-vision`, `/revisar-render`, `/crear-manga`, `/crear-video-remotion`, `/mi-video-remotion`, `/animacion-2d-remotion` y `/sfx-remotion`. |
 | `.opencode/skills/video-perception/` | Instrucciones que guían al agente al analizar vídeos. |
 | `video-vision/` | Servidor MCP audiovisual, configuración de ejemplo, dependencias de audio y pruebas. |
 | `qwen4-lab/` | Arranque de `llama-server`, proxy local, chat/agente de laboratorio, benchmarks y ajuste de rendimiento. |
+| `estudio-remotion/` | Proyecto Remotion (React + TypeScript) con Chrome Headless Shell y skills oficiales para crear vídeos desde OpenCode. |
+| `sfx-locales/` | Biblioteca local de 69 SFX WAV (CC0 y demos de Remotion) con catálogo y componente para Remotion. |
+| `musica-fondo/` | Biblioteca local de 32 pistas MP3 CC0 1.0 curadas por situación, con catálogo y componente. |
+| `enlaces-permitidos.txt` | Lista blanca editable de URLs/patrones que Qwen puede abrir con `webfetch`. |
+| `configurar_navegacion_qwen.py` | Genera/verifica las reglas de navegación permitida en las tres configuraciones de OpenCode. |
 | `opencode.v1.jsonc`, `opencode.v2.jsonc`, `opencode_mode.ps1` | Plantillas y selector entre las configuraciones V1 y V2. |
 
 ## Arquitectura
@@ -32,6 +86,15 @@ Este proyecto reúne una configuración de OpenCode para usar **Qwen4 en local**
 El proveedor `local` de OpenCode está definido en la configuración global de usuario y apunta al proxy `http://127.0.0.1:8082/v1`; la configuración de este proyecto selecciona `local/qwen4` y define el MCP. No copies credenciales privadas de la configuración global al README.
 
 El proxy puede iniciar Qwen al recibir la primera petición y apagarlo por inactividad. Que Qwen esté dormido entre usos puede ser normal.
+
+Qwen gestionado por el proxy, Chatterbox en CUDA y Whisper configurado en CUDA
+comparten una reserva cooperativa de GPU. Si otro de estos procesos mantiene la
+reserva, Chatterbox cambia a CPU y las solicitudes nuevas de Qwen/Whisper
+informan que la GPU está ocupada. El estado se guarda bajo
+`%LOCALAPPDATA%\IA-local\resources`; `IA_RESOURCE_STATE_DIR` permite cambiar
+esa carpeta cuando los procesos deban compartir otra ubicación. Los backends
+Qwen externos, iniciados fuera del proxy, no pueden reservarse ni descargarse
+automáticamente.
 
 ## Qué puede hacer todo el proyecto
 
@@ -71,7 +134,7 @@ El servidor MCP ofrece estas herramientas:
 
 - `video_info`: duración, resolución, FPS, códecs, tamaño y presencia de audio.
 - `video_analyze`: panorama del vídeo, cortes de escena, fotogramas fechados y, con audio activado, transcripción y silencios sincronizados.
-- `video_transcribe`: segmentos de voz con timestamps, idioma detectado y silencios FFmpeg.
+- `video_transcribe`: segmentos de voz con timestamps, idioma detectado y silencios FFmpeg; sirve para vídeos y para audios sueltos (WAV, MP3, M4A, AAC, FLAC, OGG, OPUS, WMA, AIFF).
 - `video_detail`: muestreo visual más denso de un intervalo de hasta 5 minutos.
 - `video_frame`: fotograma puntual.
 - `video_setup`: comprueba FFmpeg, FFprobe, Whisper, modelo local, Pillow y endpoints locales.
@@ -126,6 +189,142 @@ principal es:
 
 Consulta [estudio-manga/README.md](estudio-manga/README.md).
 
+## Estudio Remotion
+
+[estudio-remotion](estudio-remotion/) es un proyecto [Remotion](https://www.remotion.dev/)
+4.0.550 (React 19 + TypeScript) para crear vídeos motion graphics con código
+desde Qwen4/OpenCode. Incluye su propio Chrome Headless Shell en
+`node_modules/.remotion/` (no requiere Chrome del sistema) y las 14 skills
+oficiales de Remotion en `.agents/skills/`. El render es totalmente local:
+
+```powershell
+cd "F:\IA en local\estudio-remotion"
+cmd /c "npm run dev"                                # Remotion Studio
+cmd /c "npx remotion render Prueba out/prueba.mp4"  # render local
+```
+
+En este equipo hay que usar `cmd /c` porque PowerShell bloquea `npm.ps1`/`npx.ps1`.
+Composiciones registradas: `Prueba`, `Historia` (consume los bloques de
+`historia.json` de estudio-video) y `Timeline` (subtítulos + audio de
+`local-timeline/v1` de estudio-manga).
+
+El puente `estudio-remotion/puente.py` hace todo el flujo local: normaliza el
+JSON a props, copia audio/fotos a `public/jobs/<job>/` sin tocar originales,
+renderiza con `npx.cmd` (`shell=False`), pasa el QA de `compartido.qa` y
+registra `props`, `video`, `render_report` y las etapas `render`/`qa` en
+`proyecto.local.json`:
+
+```powershell
+$puente = "F:\IA en local\estudio-remotion\puente.py"
+
+# Borrador 960x540 de una historia de estudio-video (con manifiesto)
+python $puente render --historia "F:\proyecto\historia.json" `
+    --salida "F:\proyecto\out\borrador.mp4" --escala 0.5 `
+    --manifiesto "F:\proyecto\proyecto.local.json"
+
+# Final 1920x1080
+python $puente render --historia "F:\proyecto\historia.json" `
+    --salida "F:\proyecto\out\final.mp4" `
+    --manifiesto "F:\proyecto\proyecto.local.json"
+
+# Timeline de manga (subtítulos + narración)
+python $puente render --timeline "F:\manga\build\timeline.json" `
+    --salida "F:\manga\out\subtitulos.mp4" --escala 0.5 `
+    --manifiesto "F:\manga\proyecto.local.json"
+```
+
+El comando `/crear-video-remotion` de OpenCode automatiza este flujo. Los
+comandos `/mi-video-remotion` y `/animacion-2d-remotion` **no cargan Chatterbox**
+y trabajan en dos sesiones para no tener Qwen y Chatterbox a la vez en CPU/GPU:
+1. Con Qwen activo pides «prepara el guion»; deja `guion_chatterbox.json` y
+   `.txt` (por escena/bloque) sin programar ni renderizar.
+2. Cierras Qwen/OpenCode, generas los audios con Generador de Voz y cierras la
+   app de voz.
+3. Vuelves a Qwen con la ruta de los WAV; el comando continúa con el resto.
+Comprobado con la composición `Prueba`, con una historia corta y con un
+timeline (960×540, 30 fps, H.264/AAC): render local, QA y `qa-project`
+aprobados. Pruebas unitarias: `python -B -m unittest -v
+"F:\IA en local\estudio-remotion\test_puente.py"`. Detalles en
+[estudio-remotion/README.md](estudio-remotion/README.md).
+
+### Efectos de sonido local (SFX)
+
+[sfx-locales](sfx-locales/) es una biblioteca local de **69 efectos WAV**
+(48 kHz, 16 bits, mono) con `catalogo.json` (duración, uso, `volumen_sugerido`,
+categoría, origen y licencia):
+
+- **11 sintéticos CC0** (`click`, `beep`, `pop`, `whoosh`, `whoosh_corto`,
+  `riser`, `impacto`, `sub_drop`, `notificacion`, `glitch`, `tecleo`) generados
+  con Python estándar por `generar_sfx.py` (determinista; conserva los demás).
+- **50 de packs Kenney CC0** (interfaz, impactos, objetos, pasos, ciencia
+  ficción y jingles) vía `kapishdima/soundcn`.
+- **8 demos de `remotion.media`** (`remotion_*.wav`: whoosh, whip, page-turn,
+  switch, mouse-click, shutters, ding), documentados como sin licencia explícita.
+
+Incluye `integracion/SfxTrack.tsx` y un cue sheet de ejemplo. Volúmenes
+recomendados: 0,20–0,35; baja a 0,12–0,18 si coincide con voz. Detalles en
+[sfx-locales/README.md](sfx-locales/README.md).
+
+### Música de fondo local (CC0)
+
+[musica-fondo](musica-fondo/) reúne **32 pistas MP3 CC0 1.0** curadas por
+situación (`estudio`, `explicativo`, `ciencia`, `relajado`, `lluvia`,
+`ambiente`, `nostalgia`, `dramatico`, `epico`, `divertido`, `arcade`, `cierre`,
+`noche`, `zen`, `intro`, `jingle`) en `pistas/`, con `catalogo.json`
+(`situaciones`, `autor`, `licencia`, `duracion_s`, `energia`,
+`volumen_con_voz` y `volumen_sin_voz`) e `integracion/MusicaFondo.tsx` (fundido
+de entrada/salida y bucle). Fuentes: `btahir/open-lofi`, `OlegTestov/clipwright-music`
+(FreePD/Lyria) y `uncle-sheepsky/duru-ai-cc0-bgm`. Volúmenes orientativos:
+0,12–0,14 con voz y 0,20–0,22 sin voz. Detalles en
+[musica-fondo/README.md](musica-fondo/README.md).
+
+### SFX y música en `Historia`/`Timeline` y animaciones 2D
+
+`historia.json` y `timeline.json` admiten las claves opcionales `sfx` y
+`musica`; `estudio-remotion/puente.py` resuelve los nombres contra las dos
+bibliotecas locales, copia los archivos a `public/jobs/<job>/` y los monta:
+
+```json
+{
+  "sfx": [
+    { "en": 0.2, "archivo": "whoosh.wav" },
+    { "en": 2.4, "archivo": "ui_confirm_001.wav", "volumen": 0.22 }
+  ],
+  "musica": { "situacion": "explicativo", "entrada": 0.5, "salida": 0.75, "bucle": true }
+}
+```
+
+- `archivo` en `sfx`: nombre de `sfx-locales/wav/`, ruta relativa al JSON o
+  ruta absoluta; `en` en segundos o `frame`.
+- `musica`: `archivo` de `musica-fondo/pistas/` o `situacion` (primera pista del
+  catálogo con esa etiqueta); si se omite `volumen`, usa el recomendado según
+  haya narración o no.
+- El QA exige pista de audio si hay narración, `sfx` o `musica`; `--sin-audio`
+  solo quita la narración.
+- Los comandos `/sfx-remotion`, `/mi-video-remotion`, `/crear-video-remotion` y
+  `/animacion-2d-remotion` ya conocen ambas bibliotecas: en animaciones 2D a
+  medida se copian los WAV/MP3 a `public/videos/<slug>/sfx|musica/` y se montan
+  con `<Sequence>` + `<Audio>` o con `SfxTrack.tsx`/`MusicaFondo.tsx`.
+
+### Navegación permitida de Qwen (lista blanca)
+
+`enlaces-permitidos.txt` es editable: una URL o patrón por línea (`*` =
+cualquier texto). Por defecto solo permite `https://www.remotion.dev/*` y
+`https://remotion.dev/*`. Tras editarla:
+
+```powershell
+python "F:\IA en local\configurar_navegacion_qwen.py"
+python "F:\IA en local\configurar_navegacion_qwen.py" --verificar
+```
+
+El script escribe el bloque `// INICIO reglas_navegacion_qwen` en la config
+global `C:\Users\JaimeJaker\.config\opencode\opencode.jsonc`, en
+`F:\IA en local\opencode.jsonc` y en `opencode.v2.jsonc`: `websearch` siempre
+`deny`, `webfetch` `deny` por defecto y `allow` solo para cada enlace de la
+lista, y `edit` `deny` sobre la lista, el script y las tres configs para que
+Qwen no pueda levantar el bloqueo. Para permitir una web concreta añade su URL
+exacta o `https://dominio/ruta/*`; evita dominios amplios.
+
 ## Voz TTS local
 
 [voz-tts](voz-tts/) ofrece una interfaz Gradio local para síntesis y clonación
@@ -168,10 +367,10 @@ C:\llm\envs\voz-tts\Scripts\python.exe -B voz-tts\batch_tts.py `
 - **No adjunta ni envía el MP4 directamente a Qwen.** OpenCode no incorpora el contenido de vídeo/audio al modelo como un medio nativo; el MCP entrega imágenes fechadas y texto de transcripción.
 - **No examina cada fotograma ni todos los cortes.** El límite actual es 8 imágenes por análisis, 640 px, presupuesto heurístico de 8.000 tokens. Detectar un corte no significa que se envíe una imagen de cada corte ni que el análisis continúe automáticamente en grupos posteriores.
 - Los eventos rápidos entre muestras pueden pasar inadvertidos. La detección de escenas y la deduplicación son heurísticas, no seguimiento continuo de movimiento.
-- `video_detail` es visual y admite hasta 5 minutos por llamada. La transcripción actual procesa el audio completo; todavía no hay una opción para transcribir solo el intervalo de `video_detail`. Para una pregunta temporal, se filtran los segmentos de Whisper por timestamps, pero se habrá procesado el audio entero.
+- `video_detail` es visual y admite hasta 5 minutos por llamada; con `include_audio=true` recorta con FFmpeg únicamente ese tramo `[start, end]` antes de transcribirlo con faster-whisper.
 - La asociación visual es deliberadamente conservadora: una imagen solo se asocia a una frase si su timestamp cae dentro del segmento y fuera de un silencio detectado. Si no hay imagen en ese tramo, se informa; no se inventa una correspondencia.
 - Whisper no identifica hablantes (diarización) ni clasifica música, lluvia, explosiones, pasos, animales u otros sonidos. FFmpeg detecta silencios; eso no equivale a detectar ausencia de todo sonido.
-- El OCR no es independiente: Qwen puede leer texto que resulte visible en un fotograma, por ejemplo subtítulos incrustados, pero no se garantiza que lea texto pequeño. Los archivos SRT/ASS no se procesan automáticamente.
+- El OCR no es independiente: Qwen puede leer texto que resulte visible en un fotograma, por ejemplo subtítulos incrustados, pero no se garantiza que lea texto pequeño. Si junto al vídeo existe un `.srt`, `.vtt` o `.ass` homónimo, `video-vision` lo lee como fuente textual externa.
 - La pista de audio de Qwen/llama.cpp no se usa (`modalities.audio=false`); la voz la transcribe Whisper.
 - La transcripción real se probó con un fragmento de 30 segundos y las pruebas automáticas usan Whisper simulado. No se ha medido la calidad de reconocimiento ni el tiempo/memoria de una transcripción completa de 7 minutos.
 - Límites actuales de entrada: 30 minutos y 2 GiB por vídeo. Las imágenes aumentan el contexto y la latencia; la estimación de tokens es orientativa, no el conteo real de Qwen.
@@ -258,7 +457,7 @@ Abre el proyecto `F:\IA en local` con OpenCode Desktop V2 y usa:
 
 O escribe una petición natural con una ruta explícita autorizada, por ejemplo: `Resume cronológicamente este vídeo: F:\videos\mi_video.mp4`.
 
-Para preguntas sobre un intervalo, especifica el tiempo. Recuerda que `video_detail` devuelve fotogramas de ese intervalo pero actualmente no recorta la transcripción: Whisper procesa el audio completo y OpenCode debe usar solo los segmentos temporales pertinentes.
+Para preguntas sobre un intervalo, especifica el tiempo. `video_detail` admite `include_audio=true` para transcribir únicamente ese intervalo `[start, end]` y lee subtítulos homónimos `.srt`/`.vtt`/`.ass` si existen.
 
 ### Aumentar fotogramas por análisis
 
@@ -290,16 +489,23 @@ Para ejecutar toda la suite offline global:
 powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\check_all.ps1
 ```
 
-Las rutas configurables viven en `paths.local.json`; `paths.example.json` es la
-plantilla portable. Cambiar llama-server, FFmpeg, FFprobe o entornos no debería
-requerir editar scripts individuales.
+Las rutas configurables viven en `paths.local.json`; `paths.example.json` usa
+valores vacíos para no imponer rutas de otra máquina. Copia la plantilla,
+configura los binarios y entornos locales, y opcionalmente establece
+`IA_LOCAL_ROOT` para localizar el repositorio desde proyectos copiados.
+Los lanzadores leen la configuración central; las herramientas Manim también
+aceptan `IA_MANIM_VENV` y `IA_MANIM_TOOLS_ROOT`.
 
 ```powershell
 cd "F:\IA en local"
 python -m unittest discover -s video-vision\tests -v
 ```
 
-Hay 26 pruebas unitarias e integración sintética. También se probaron localmente FFmpeg sobre los vídeos de `F:\test de videos\player_video\build\final`, Qwen sobre fotogramas de las dos versiones, y faster-whisper sobre un clip corto en CPU/int8. La transcripción completa del vídeo de 7:27 todavía no se ha evaluado.
+Las pruebas unitarias y de integración sintética se ejecutan localmente con
+`check_all.ps1` y en Windows CI para las suites portables. Los smoke tests que
+requieren GPU, Qwen, Tesseract o modelos pesados se mantienen manuales y están
+documentados en cada componente. Las pruebas automatizadas no sustituyen la
+revisión visual ni miden la calidad de una transcripción completa.
 
 Para medir Qwen con llama.cpp, primero deja el servidor corriendo y consulta los comandos de `qwen4-lab/README.md` (por ejemplo, `python qwen4-lab/bench.py`).
 
@@ -316,3 +522,4 @@ Para medir Qwen con llama.cpp, primero deja el servidor corriendo y consulta los
 - [MCP de vídeo](video-vision/README.md)
 - [Pruebas del MCP](video-vision/TESTS.md)
 - [Laboratorio Qwen4, perfiles y benchmarks](qwen4-lab/README.md)
+- [Estudio Remotion](estudio-remotion/README.md)

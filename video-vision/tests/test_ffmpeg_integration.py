@@ -42,6 +42,14 @@ class FfmpegIntegrationTests(unittest.TestCase):
         font_filter = font.as_posix().replace(":", r"\:")
         cls._make("screen-text.mp4", ["-f", "lavfi", "-i", "color=c=black:size=640x360:rate=10:duration=10",
                                       "-vf", f"drawtext=fontfile='{font_filter}':text='ERROR 500':fontcolor=white:fontsize=48:x=30:y=30", "-an"])
+        srt = cls.work / "embedded.srt"
+        srt.write_text("1\n00:00:01,000 --> 00:00:02,500\nSubtítulo incrustado de prueba\n", encoding="utf-8")
+        cls._make("subs.mp4", ["-f", "lavfi", "-i", "color=c=navy:size=320x240:rate=10:duration=4",
+                               "-i", str(srt), "-map", "0:v", "-map", "1:s", "-c:s", "mov_text", "-t", "4"])
+        cls._make("two-audio.mkv", ["-f", "lavfi", "-i", "color=c=black:size=160x120:rate=5:duration=4",
+                                    "-f", "lavfi", "-i", "anullsrc=channel_layout=mono:sample_rate=16000",
+                                    "-f", "lavfi", "-i", "sine=frequency=880:duration=4",
+                                    "-map", "0:v", "-map", "1:a", "-map", "2:a", "-c:a", "aac", "-shortest"])
         cfg = dict(cls.cfg)
         cfg["audio_enabled"] = False
         cfg["authorized_roots"] = list(cfg.get("authorized_roots", [])) + [str(cls.work)]
@@ -108,11 +116,18 @@ class FfmpegIntegrationTests(unittest.TestCase):
 
     def test_fast_motion_detail_uses_more_than_one_sample(self):
         started = time.perf_counter()
-        result = video.video_detail({"path": str(self.files["fast-motion.mp4"]), "start": 0, "end": 4,
-                                     "fps": 4, "max_frames": 8}, self.cfg)
+        args = {"path": str(self.files["fast-motion.mp4"]), "start": 0, "end": 4, "fps": 4, "max_frames": 8}
+        with patch.object(video, "CACHE_DIR", self.work / "cache-detail"), \
+             patch.object(video, "_scene_times", wraps=video._scene_times) as scene_times, \
+             patch.object(video, "extract_frames", wraps=video.extract_frames) as extract_frames:
+            result = video.video_detail(args, self.cfg)
+            cached_result = video.video_detail(args, self.cfg)
         elapsed = time.perf_counter() - started
         self.assertGreaterEqual(len(self._images(result)), 4)
         self.assertLessEqual(len(self._images(result)), 8)
+        self.assertEqual(len(self._images(cached_result)), len(self._images(result)))
+        self.assertEqual(scene_times.call_count, 1)
+        self.assertEqual(extract_frames.call_count, 1)
         self.assertLess(elapsed, 90)
 
     def test_screen_recording_text_fixture_extracts_image(self):
@@ -121,6 +136,26 @@ class FfmpegIntegrationTests(unittest.TestCase):
         self.assertEqual(len(images), 1)
         self.assertTrue(images[0].startswith(b"\xff\xd8"))
         # OCR is deliberately not claimed; the model sees the actual screenshot image.
+
+    def test_embedded_text_subtitles_are_extracted_from_mp4(self):
+        entries = video.find_embedded_subtitles(self.files["subs.mp4"], self.cfg, 4)
+        self.assertTrue(entries)
+        self.assertIn("incrustado", entries[0]["text"].lower())
+        self.assertEqual(entries[0]["source"], "embedded_subtitle")
+
+    def test_transcribe_without_audio_returns_embedded_subtitles(self):
+        result = video.video_transcribe({"path": str(self.files["subs.mp4"])}, self.cfg)
+        text = result["content"][0]["text"]
+        self.assertIn("incrustado", text.lower())
+
+    def test_audio_stream_index_selects_the_requested_track(self):
+        path = self.files["two-audio.mkv"]
+        first = dict(self.cfg)
+        first["audio_stream_index"] = 0
+        second = dict(self.cfg)
+        second["audio_stream_index"] = 1
+        self.assertTrue(video._silence_intervals(path, first, 4))
+        self.assertFalse(video._silence_intervals(path, second, 4))
 
     def test_silent_video_is_supported_without_audio(self):
         meta = json.loads(video.video_info({"path": str(self.files["silent.mp4"])}, self.cfg)["content"][0]["text"])

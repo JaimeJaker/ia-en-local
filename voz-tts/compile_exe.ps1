@@ -1,9 +1,9 @@
 $ErrorActionPreference = 'Stop'
 
-$ProjectDir = 'F:\IA en local\voz-tts'
+$ProjectDir = $PSScriptRoot
 $CsPath = Join-Path $ProjectDir 'GeneradorDeVoz.cs'
 $ExePath = Join-Path $ProjectDir 'GeneradorDeVoz.exe'
-$CscPath = 'C:\Windows\Microsoft.NET\Framework64\v4.0.30319\csc.exe'
+$CscPath = Join-Path $env:WINDIR 'Microsoft.NET\Framework64\v4.0.30319\csc.exe'
 
 # Asegurar que el archivo C# tiene UTF-8 BOM
 $csContent = Get-Content -Raw -Path $CsPath -Encoding UTF8

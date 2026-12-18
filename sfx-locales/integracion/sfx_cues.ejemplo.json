@@ -1,0 +1,7 @@
+[
+  { "frame": 0, "archivo": "whoosh.wav", "volumen": 0.3 },
+  { "frame": 90, "archivo": "click.wav", "volumen": 0.2 },
+  { "frame": 240, "archivo": "riser.wav", "volumen": 0.25 },
+  { "frame": 300, "archivo": "impacto.wav", "volumen": 0.3 },
+  { "frame": 420, "archivo": "notificacion.wav", "volumen": 0.22 }
+]

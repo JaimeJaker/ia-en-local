@@ -8,9 +8,10 @@ from typing import Iterable
 
 
 def normalizar(texto: str) -> list[str]:
-    texto = unicodedata.normalize("NFKC", texto).casefold()
-    texto = re.sub(r"[^\w]+", " ", texto, flags=re.UNICODE)
-    return texto.strip().split()
+    """Minúsculas, sin tildes, solo letras/números ASCII, para alinear audio."""
+    texto = unicodedata.normalize("NFKD", str(texto).lower())
+    texto = "".join(ch for ch in texto if not unicodedata.combining(ch))
+    return re.findall(r"[a-z0-9]+", texto)
 
 
 def alinear_texto(referencia: Iterable[str], hipotesis: Iterable[str]) -> dict[int, int]:

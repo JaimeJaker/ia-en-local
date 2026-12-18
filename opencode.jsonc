@@ -13,16 +13,15 @@
     "servers": {
       "video-vision": {
         "type": "local",
-        "cwd": "F:\\IA en local",
+        "cwd": ".",
         "command": [
-          "C:\\Users\\JaimeJaker\\AppData\\Local\\opencode-video-vision\\venv\\Scripts\\python.exe",
-          "F:\\IA en local\\video-vision\\video_mcp_server.py"
+          "powershell.exe",
+          "-NoProfile",
+          "-ExecutionPolicy",
+          "Bypass",
+          "-File",
+          "video-vision/run_mcp.ps1"
         ],
-        "environment": {
-          "VIDEO_VISION_CONFIG": "C:\\Users\\JaimeJaker\\.config\\opencode-video-vision\\config.json",
-          "VIDEO_FFMPEG": "C:\\Users\\JaimeJaker\\AppData\\Local\\Microsoft\\WinGet\\Packages\\Gyan.FFmpeg.Shared_Microsoft.Winget.Source_8wekyb3d8bbwe\\ffmpeg-9.1-full_build-shared\\bin\\ffmpeg.exe",
-          "VIDEO_FFPROBE": "C:\\Users\\JaimeJaker\\AppData\\Local\\Microsoft\\WinGet\\Packages\\Gyan.FFmpeg.Shared_Microsoft.Winget.Source_8wekyb3d8bbwe\\ffmpeg-9.1-full_build-shared\\bin\\ffprobe.exe"
-        },
         "protocol": "legacy",
         "codemode": false
       }
@@ -45,8 +44,21 @@
     { "action": "shell", "resource": "*python.exe *comprobar_alineacion.py*", "effect": "allow" },
     { "action": "shell", "resource": "*fotogramas.ps1*", "effect": "allow" },
     // video_configure solo autoriza carpetas de proyectos explícitas.
-    // Las raíces activas están en C:\Users\JaimeJaker\.config\opencode-video-vision\config.json
-    // y deben incluir F:\IA en local y las carpetas de salida usadas por estudio-manga/video.
-    { "action": "video-vision_video_configure", "resource": "*", "effect": "ask" }
+    // Las raíces autorizadas se configuran localmente con video_configure.
+    { "action": "video-vision_video_configure", "resource": "*", "effect": "ask" },
+
+    // INICIO reglas_navegacion_qwen (generado por configurar_navegacion_qwen.py; no editar a mano)
+    // La ultima regla que coincide gana: websearch bloqueado y webfetch solo abre los enlaces permitidos.
+    { "action": "websearch", "resource": "*", "effect": "deny" },
+    { "action": "webfetch", "resource": "*", "effect": "deny" },
+    { "action": "webfetch", "resource": "https://www.remotion.dev/*", "effect": "allow" },
+    { "action": "webfetch", "resource": "https://remotion.dev/*", "effect": "allow" },
+    // Proteccion: el agente no puede reescribir la lista de enlaces ni estas configuraciones.
+    { "action": "edit", "resource": "*/enlaces-permitidos.txt", "effect": "deny" },
+    { "action": "edit", "resource": "*/configurar_navegacion_qwen.py", "effect": "deny" },
+    { "action": "edit", "resource": "*/IA en local/opencode.jsonc", "effect": "deny" },
+    { "action": "edit", "resource": "*/IA en local/opencode.v2.jsonc", "effect": "deny" },
+    { "action": "edit", "resource": "*/.config/opencode/opencode.jsonc", "effect": "deny" },
+    // FIN reglas_navegacion_qwen
   ]
 }

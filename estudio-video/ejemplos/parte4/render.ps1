@@ -5,13 +5,35 @@ Set-Location $PSScriptRoot
 #  Entorno local COMPARTIDO con los proyectos videos\ y videos 2\
 #  (Python 3.13 + Manim 0.22 + ffmpeg). No instala nada.
 # ============================================================================
-$toolsRoot = "C:\Users\JaimeJaker\Documents\videos\.pytools"
+$toolsRoot = $env:IA_MANIM_TOOLS_ROOT
+$manimVenv = $env:IA_MANIM_VENV
+if (-not $manimVenv -and $toolsRoot) {
+    $manimVenv = Join-Path $toolsRoot 'venv'
+}
+if (-not $manimVenv) {
+    $candidate = $PSScriptRoot
+    while ($candidate) {
+        if ((Test-Path (Join-Path $candidate 'paths.ps1')) -and
+            (Test-Path (Join-Path $candidate 'paths.example.json'))) {
+            . (Join-Path $candidate 'paths.ps1')
+            $manimVenv = $MachinePaths.venv_manim
+            break
+        }
+        $parent = Split-Path -Parent $candidate
+        if (-not $parent -or $parent -eq $candidate) { break }
+        $candidate = $parent
+    }
+}
+if (-not $manimVenv) {
+    throw "Configura venv_manim en paths.local.json, IA_MANIM_VENV o IA_MANIM_TOOLS_ROOT."
+}
+if (-not $toolsRoot) { $toolsRoot = Split-Path -Parent $manimVenv }
 
 $texbin = Join-Path $toolsRoot "TinyTeX\TinyTeX\bin\windows"
 if (Test-Path $texbin) { $env:PATH = "$texbin;$env:PATH" }
 $env:PYTHONUTF8 = "1"
 
-$py = Join-Path $toolsRoot "venv\Scripts\python.exe"
+$py = Join-Path $manimVenv "Scripts\python.exe"
 if (-not (Test-Path $py)) { Write-Error "Venv no encontrado: $py"; exit 1 }
 
 # --- ffmpeg portable ---

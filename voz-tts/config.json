@@ -1,8 +1,8 @@
 {
-  "project_dir": "F:\\IA en local\\voz-tts",
-  "model_dir": "C:\\llm\\models\\chatterbox",
-  "cache_dir": "C:\\llm\\cache",
-  "venv_dir": "C:\\llm\\envs\\voz-tts",
+  "project_dir": ".",
+  "model_dir": "%LOCALAPPDATA%/voz-tts/models",
+  "cache_dir": "%LOCALAPPDATA%/voz-tts/cache",
+  "venv_dir": ".venv",
   "server_port": 7860,
   "preview_port": 7861,
   "gpu_load_min_gib": 4.5,

@@ -27,6 +27,7 @@ def main():
     ap.add_argument("--subtitulo", default=None)
     ap.add_argument("--siguiente", default=None)
     ap.add_argument("--personajes", default=None)
+    ap.add_argument("--direccion-lectura", choices=("rtl", "ltr"), default=None)
     ap.add_argument("--force", action="store_true")
     args = ap.parse_args()
 
@@ -52,6 +53,8 @@ def main():
         f"CAPÍTULO {cfg['capitulo'] + 1}" if cfg["capitulo"] else "")
     if args.personajes:
         cfg["personajes"] = args.personajes
+    if args.direccion_lectura:
+        cfg["direccion_lectura"] = args.direccion_lectura
 
     guardar_json(os.path.join(raiz, "proyecto.json"), cfg)
     cfg["_raiz"] = raiz

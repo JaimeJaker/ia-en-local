@@ -2,7 +2,7 @@
 
 ## Resultado funcional
 
-- **26 pruebas unitarias e integración sintética:** todas pasan en la validación actual (`python -m unittest discover -s video-vision\tests -v`), incluidas pruebas de Whisper simulado, sincronización por intervalo y exclusión explícita de fotogramas durante silencios.
+- **56 pruebas unitarias e integración sintética:** todas pasan en la validación actual (`python -m unittest discover -s video-vision\tests -v`), incluidas extracción por lote y caché de intervalos, Whisper simulado, sincronización por intervalo, exclusión explícita de fotogramas durante silencios, protección del modelo Whisper frente a la limpieza de caché, caché truncada, subtítulos laterales e incrustados, selección de pista de audio, URL de backend configurable sin asumir puerto, aviso CUDA solo con Qwen cargado, cancelación del proceso FFmpeg, límite de salida en streaming y robustez del protocolo MCP.
 - FFmpeg/FFprobe instalados desde `Gyan.FFmpeg.Shared` 9.1; ambas rutas y versiones se verificaron con `video_setup`. El paquete está licenciado GPL-3.0; solo se instala localmente, no se redistribuye con esta herramienta.
 - **MCP real en OpenCode V2.5.1:** `opencode-cli.exe mcp list` mostró `video-vision connected`.
 - Se ejecutó `/watch-video` desde `opencode run --model local/qwen4`. OpenCode llamó a `video-vision_video_info` y `video-vision_video_analyze`. `video_analyze` devolvió al mensaje un bloque MCP `image/jpeg` base64 con timestamp; Qwen leyó correctamente el texto sintético **“VIDEO VISION TEST”** a **00:00:02.500**. No se envió el archivo a ningún proveedor externo.

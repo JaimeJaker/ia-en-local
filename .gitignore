@@ -26,6 +26,16 @@ voz-tts/respaldo/
 voz-tts/capturas/
 voz-tts/preferencias.json
 voz-tts/GeneradorDeVoz.exe
+voz-tts/.venv/
+voz-tts/models/
+
+# Bibliotecas locales de audio: si se versionan (no son temporales)
+!sfx-locales/wav/*.wav
+!musica-fondo/pistas/*.mp3
+
+# Ejemplos pesados y temporales de render (entornos virtuales, node_modules, MP4)
+videos hechos de ejemplo/
+estudio-remotion/tmp-tts/
 
 # Respaldo manual
 *.bak
@@ -34,3 +44,10 @@ voz-tts/GeneradorDeVoz.exe
 paths.local.json
 compartido/paths.local.json
 voz-tts/config.local.json
+
+# Remotion / Node
+estudio-remotion/node_modules/
+estudio-remotion/.remotion/
+estudio-remotion/build/
+estudio-remotion/out/
+estudio-remotion/.cache/

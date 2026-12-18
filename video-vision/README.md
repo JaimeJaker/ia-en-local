@@ -30,14 +30,16 @@ El código de este directorio es una implementación propia; no se copiaron arch
 ## Herramientas MCP
 
 - `video_info(path)`: duración, dimensiones, FPS, contenedor, códecs, tamaño y presencia de pista de audio.
-- `video_transcribe(path)`: transcripción local por segmentos con marcas temporales, idioma detectado y silencios FFmpeg. Requiere `faster-whisper` y modelo local.
-- `video_analyze(path, fps?, resolution?, max_frames?, token_budget?, include_audio?)`: detecta cortes, elimina imágenes casi duplicadas y devuelve imágenes fechadas. Con `include_audio=true` (o `audio_enabled=true`) añade las transcripciones y solo relaciona las imágenes cuyo instante cae dentro del intervalo hablado correspondiente.
-- `video_detail(path, start, end, fps?, resolution?, max_frames?, token_budget?)`: muestreo más denso de hasta cinco minutos; útil para movimiento rápido/intervalos concretos.
+- `video_transcribe(path)`: transcripción local por segmentos con marcas temporales, idioma detectado y silencios FFmpeg. Acepta vídeos y también audios sueltos (WAV, MP3, M4A, AAC, FLAC, OGG, OPUS, WMA, AIFF). Requiere `faster-whisper` y modelo local; si no están disponibles, devuelve los subtítulos laterales o incrustados cuando existan.
+- `video_analyze(path, fps?, resolution?, max_frames?, token_budget?, include_audio?)`: detecta cortes, elimina imágenes casi duplicadas y devuelve imágenes fechadas. Con `include_audio=true` (o `audio_enabled=true`) añade las transcripciones y solo relaciona las imágenes cuyo instante cae dentro del intervalo hablado correspondiente. Añade subtítulos laterales o incrustados si existen.
+- `video_detail(path, start, end, fps?, resolution?, max_frames?, token_budget?)`: muestreo más denso de hasta cinco minutos; útil para movimiento rápido/intervalos concretos. Cachea escenas y fotogramas por intervalo y parámetros.
 - `video_frame(path, time, resolution?)`: una imagen fija en un instante.
-- `video_configure(...)`: límites, cadencia, resolución, FFmpeg/FFprobe, modelo Whisper local, dispositivo, chunks y directorios autorizados persistentes.
-- `video_setup()`: comprueba ejecutables, endpoints loopback, Pillow y disponibilidad de faster-whisper/modelo local; no carga inferencia ni manda imágenes de prueba.
+- `video_configure(...)`: límites, cadencia, resolución, FFmpeg/FFprobe, modelo Whisper local, dispositivo, chunks, pista de audio (`audio_stream_index`), endpoints (`llama_server_url` y `llama_backend_url`) y directorios autorizados persistentes.
+- `video_setup()`: comprueba ejecutables, endpoints loopback, Pillow y disponibilidad de faster-whisper/modelo local; no carga inferencia ni manda imágenes de prueba. Sin `llama_backend_url`, consulta `/props` en el URL del proxy y no deduce un puerto de backend; configura el endpoint loopback directo si el proxy no lo expone. Devuelve `ready`, `ready_offline` (herramientas listas y proxy apagado, normal si se arranca bajo demanda) o `needs_setup`.
 
-Por defecto se limita cada análisis general a 8 imágenes, 640 px de ancho, 0.2 FPS objetivo, presupuesto visual aproximado de 8.000 tokens, 30 min y 2 GiB. El presupuesto usa una heurística conservadora, no el conteo real de Qwen. La configuración de ejemplo mantiene el audio apagado; en esta instalación está activado con un modelo base local. Los chunks se procesan uno por uno (300 s, CPU/int8) y se borran al terminar; Qwen recibe el resultado después, sin ejecutar ambos modelos pesados simultáneamente. Los fotogramas que caen en silencios FFmpeg se marcan y no se asignan a una frase. La caché se organiza por hash y parámetros y vence a los 14 días.
+Por defecto se limita cada análisis general a 8 imágenes, 640 px de ancho, 0.2 FPS objetivo, presupuesto visual aproximado de 8.000 tokens, 30 min y 2 GiB. El presupuesto usa una heurística conservadora, no el conteo real de Qwen. La configuración de ejemplo mantiene el audio apagado; en esta instalación está activado con un modelo base local. Los chunks se procesan uno por uno (300 s, CPU/int8) y se borran al terminar; Qwen recibe el resultado después, sin ejecutar ambos modelos pesados simultáneamente. Los fotogramas que caen en silencios FFmpeg se marcan y no se asignan a una frase. Las muestras múltiples se extraen en un solo pase FFmpeg; `video_detail` cachea escenas y fotogramas por hash SHA-256, intervalo y parámetros, y la caché vence a los 14 días. La limpieza nunca borra el modelo de Whisper. Se añaden como fuente textual local los subtítulos laterales (`clip.srt`, `clip.vtt`, `clip.ass` o variantes como `clip.es.srt`) y, si no existen, la primera pista de subtítulos de texto incrustada en el contenedor (SRT/ASS/MOV_TEXT/WebVTT); las pistas bitmap (PGS/DVD) requieren OCR y se omiten. Formatos de vídeo admitidos: MP4, MOV, M4V, MKV, WebM, AVI, MPEG, WMV, FLV, TS/M2TS, 3GP, OGV, VOB, MXF, ASF y F4V. Además, `video_transcribe` admite audios sueltos WAV, MP3, M4A, AAC, FLAC, OGG, OPUS, WMA y AIFF con las mismas rutas autorizadas y el mismo motor Whisper.
+
+Las herramientas pesadas se ejecutan en un hilo de trabajo y se serializan entre sí para no competir por CPU/disco ni pisar la caché. El servidor atiende `notifications/cancelled`, termina el proceso FFmpeg activo y comprueba la cancelación entre segmentos/chunks de Whisper; faster-whisper no ofrece interrupción a mitad de una inferencia individual. Emite `notifications/progress` si la petición incluye `_meta.progressToken`, con avisos periódicos durante FFmpeg y avance por bloques de audio.
 
 ## Instalación Windows
 
@@ -51,13 +53,13 @@ Por defecto se limita cada análisis general a 8 imágenes, 640 px de ancho, 0.2
 
    Si Windows no los encuentra, configura sus rutas absolutas con `video_configure`. Para transcripción, prepara un modelo local; el servidor no lo descarga automáticamente.
 
-2. Para transcripción, instala las dependencias fijadas en `video-vision/requirements-audio.txt` dentro de **el mismo Python que ejecuta el MCP**. Este equipo usa un entorno aislado CPython 3.13 porque las ruedas binarias de CTranslate2/PyAV no estaban disponibles para su Python 3.15. Coloca un modelo faster-whisper local (empieza por `base`; `small` requiere más recursos). El servidor no descarga modelos ni llama servicios de inferencia remotos. En la RTX 2060 de 6 GB, Whisper usa CPU/int8 para dejar la GPU al Qwen:
+2. Para transcripción, instala las dependencias fijadas en `video-vision/requirements-audio.txt` dentro de **el mismo Python que ejecuta el MCP**. Las dependencias base/opcionales del análisis visual (Pillow, solo para deduplicar fotogramas parecidos) están en `video-vision/requirements.txt`. Este equipo usa un entorno aislado CPython 3.13 porque las ruedas binarias de CTranslate2/PyAV no estaban disponibles para su Python 3.15. Coloca un modelo faster-whisper local (empieza por `base`; `small` requiere más recursos). El servidor no descarga modelos ni llama servicios de inferencia remotos. En la RTX 2060 de 6 GB, Whisper usa CPU/int8 para dejar la GPU al Qwen:
 
    ```text
    video_configure whisper_model_path="C:\\Users\\JaimeJaker\\.cache\\opencode-video-vision\\models\\faster-whisper-base" whisper_device="cpu" whisper_compute_type="int8" whisper_cpu_threads=4 audio_chunk_seconds=300 audio_enabled=true
    ```
 
-   Para usar CUDA, instala una build compatible de CTranslate2 y configura `whisper_device="cuda"`. El setup comprueba la dependencia y la ruta sin cargar el modelo.
+   Para usar CUDA, instala una build compatible de CTranslate2 y configura `whisper_device="cuda"`. `video_setup` solo advierte de competencia de VRAM cuando detecta un Qwen cargado, sin cargar inferencia para comprobarlo.
 
 3. El MCP está declarado en el `opencode.jsonc` de este proyecto (no global). Abre OpenCode en `F:\IA en local`, reinicia/conecta MCP si ya estaba abierto y ejecuta:
 
@@ -101,6 +103,8 @@ La skill indica al agente que use `video_info` primero, `video_analyze` para res
 - El vídeo solo se lee desde raíces autorizadas; valida extensión, archivo regular, tamaño y duración. OpenCode pide aprobación antes de que `video_configure` cambie rutas/permisos.
 - Los procesos se invocan como listas de argumentos con `shell=False`; no hay interpolación de parámetros en una shell.
 - FFmpeg extrae imágenes y audio localmente. Los WAV temporales por bloques se borran al terminar; solo se guarda la transcripción en caché local. No se ejecuta OCR independiente.
+- La limpieza de caché (`video_setup`) solo borra entradas de vídeo caducadas y protege el modelo de Whisper (`models/` y `whisper_model_path`), que el servidor nunca vuelve a descargar.
+- Se detectan subtítulos laterales (`clip.srt`, `clip.vtt`, `clip.ass` y variantes con idioma como `clip.es.srt`) y pistas de subtítulos de texto incrustadas, que se convierten a SRT en memoria; las pistas bitmap (PGS/DVD) no se procesan sin OCR.
 - `video_configure` limita endpoints de llama.cpp a localhost y la caché solo se limpia dentro de su propio directorio.
 - No se cambia el config global de OpenCode ni el proveedor `local/qwen4`; el config del proyecto se guarda previamente como `opencode.jsonc.pre-video-vision.bak`.
 
@@ -119,7 +123,7 @@ Las pruebas sintéticas FFmpeg, el smoke test de MCP desde OpenCode y la prueba 
 - El agente razona sobre imágenes aisladas muestreadas y timestamps: acciones rápidas entre fotogramas pueden no aparecer. Incrementa `fps` en `video_detail` para acotar un segmento; aumentar la densidad sube tokens y latencia.
 - La detección de escenas usa el filtro `scene` de FFmpeg. Es una heurística, no semántica; puede no detectar cortes suaves o marcar flashes.
 - Las imágenes son devueltas como bloques MCP al modelo. El número de imágenes se limita para contener el uso de contexto, pero el tokenizer visual del proveedor puede consumir cantidades distintas.
-- La transcripción requiere instalar `faster-whisper` y configurar un directorio de modelo local; el entorno inspeccionado no tiene la dependencia/modelo y no se hizo una transcripción real. No hay diarización ni clasificador local de música/lluvia/efectos: FFmpeg solo detecta silencios. Texto pequeño requiere mayor resolución.
+- La transcripción requiere instalar `faster-whisper` y configurar un directorio de modelo local; las pruebas automatizadas usan un Whisper simulado, y TESTS.md recoge además un smoke test real de 30 s. No hay diarización ni clasificador local de música/lluvia/efectos: FFmpeg solo detecta silencios. Texto pequeño requiere mayor resolución.
 - Los adjuntos nativos de vídeo/OpenCode y la entrada de vídeo Qwen4 no forman parte del camino implementado.
 
 ## Desinstalar / revertir

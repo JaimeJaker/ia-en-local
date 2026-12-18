@@ -13,9 +13,10 @@ Comandos dentro del chat:
 
     /exit, /salir        terminar
     /reset               borrar historial
-    /allow               permitir TODO durante esta sesion (sin preguntar)
+    /allow               permitir TODO durante esta sesion (incluida la web)
     /allow shell         permitir solo comandos durante esta sesion
     /allow write         permitir solo escrituras durante esta sesion
+    /allow web           habilitar acceso externo durante esta sesion
     /ask                 volver a pedir confirmacion
     /tools               ver herramientas y estado de permisos
     /effort off|low|high|xhigh
@@ -223,7 +224,7 @@ WEATHER_CODES = {
     95: "tormenta", 96: "tormenta con granizo ligero", 99: "tormenta con granizo fuerte",
 }
 
-DEFAULT_POLICY = {"read": "allow", "write": "ask", "shell": "ask", "web": "allow"}
+DEFAULT_POLICY = {"read": "allow", "write": "ask", "shell": "ask", "web": "deny"}
 
 
 # --------------------------------------------------------------------------- #
@@ -346,7 +347,14 @@ class Agent:
     def confirm(self, kind: str, title: str, detail: str) -> bool:
         if kind in self.session_allowed:
             return True
-        if self.policy.get(kind, "ask") == "allow":
+        policy = self.policy.get(kind, "ask")
+        if policy == "deny":
+            self.say(
+                "  Acceso externo deshabilitado. Habilítalo solo para esta sesión "
+                "con /allow web o --allow web."
+            )
+            return False
+        if policy == "allow":
             return True
 
         self.say("")
@@ -392,6 +400,10 @@ class Agent:
                 return self.t_write(args)
             if name == "ejecutar_comando":
                 return self.t_shell(args)
+            if name in ("buscar_web", "abrir_url", "clima") and not self.confirm(
+                "web", "acceso externo a Internet", f"herramienta: {name}"
+            ):
+                return "ACCESO EXTERNO DESHABILITADO. Habilítalo con /allow web o --allow web."
             if name == "buscar_web":
                 return self.t_web(args)
             if name == "abrir_url":
@@ -810,8 +822,11 @@ def main() -> None:
     ap.add_argument("--max-tokens", type=int, default=2048)
     ap.add_argument("--task", default=None, help="ejecuta una sola tarea y termina")
     ap.add_argument("--image", default=None, help="adjunta una imagen al primer mensaje (requiere mmproj)")
-    ap.add_argument("--allow", default="",
-                    help="permisos iniciales sin confirmar: all, shell, write (separados por coma)")
+    ap.add_argument(
+        "--allow",
+        default="",
+        help="permisos iniciales por sesión: all, shell, write, web (separados por coma)",
+    )
     args = ap.parse_args()
 
     root = Path(args.root).expanduser().resolve()
@@ -820,7 +835,12 @@ def main() -> None:
 
     agent = Agent(args.base_url, args.model, root, args.effort, args.temp, args.max_tokens,
                   quiet=bool(args.task))
-    for item in [x.strip() for x in args.allow.split(",") if x.strip()]:
+    permissions = [x.strip().lower() for x in args.allow.split(",") if x.strip()]
+    valid_permissions = {"all", "read", "write", "shell", "web"}
+    invalid_permissions = set(permissions) - valid_permissions
+    if invalid_permissions:
+        sys.exit("Permisos desconocidos: " + ", ".join(sorted(invalid_permissions)))
+    for item in permissions:
         if item == "all":
             agent.session_allowed.update({"read", "write", "shell", "web"})
         else:
@@ -838,8 +858,8 @@ def main() -> None:
 
     print("Agente local Qwen4  ->  %s" % agent.base)
     print("Raiz: %s" % root)
-    print("Herramientas: leer, listar, buscar, escribir, ejecutar, web")
-    print("Comandos: /exit  /reset  /allow [shell|write]  /ask  /tools  /effort  /temp")
+    print("Herramientas: leer, listar, buscar, escribir, ejecutar; web requiere /allow web")
+    print("Comandos: /exit  /reset  /allow [shell|write|web]  /ask  /tools  /effort  /temp")
     print("-" * 64)
 
     while True:
@@ -864,9 +884,14 @@ def main() -> None:
                 agent.session_allowed.update({"read", "write", "shell", "web"})
                 print("(permitido TODO durante esta sesion)")
             else:
-                for p in parts:
-                    agent.session_allowed.add(p.lower())
-                print(f"(permitido {', '.join(parts)} durante esta sesion)")
+                permissions = [p.lower() for p in parts]
+                valid_permissions = {"read", "write", "shell", "web"}
+                invalid_permissions = set(permissions) - valid_permissions
+                if invalid_permissions:
+                    print("Permisos desconocidos: " + ", ".join(sorted(invalid_permissions)))
+                else:
+                    agent.session_allowed.update(permissions)
+                    print(f"(permitido {', '.join(permissions)} durante esta sesion)")
             continue
         if low == "/ask":
             agent.session_allowed.clear()

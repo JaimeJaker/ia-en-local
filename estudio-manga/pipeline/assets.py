@@ -50,6 +50,8 @@ def main():
     FG_W = int(cfg["fg_ancho"])
 
     paneles = cargar_json(os.path.join(d["raiz"], "paneles.json"))
+    if not paneles:
+        raise SystemExit("paneles.json no contiene paneles; ejecuta cortar.py y paneles.py y revisa sus reportes.")
     meta = {}
     for p in paneles:
         ruta = os.path.join(d["cortes"], p["archivo"])

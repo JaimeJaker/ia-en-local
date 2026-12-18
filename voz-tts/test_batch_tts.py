@@ -118,14 +118,54 @@ class BatchTtsTests(unittest.TestCase):
             manifest = json.loads((out_dir / "lote_resultado.json").read_text(encoding="utf-8"))
             self.assertEqual(manifest["lines"][0]["profile"], "Feliz")
             self.assertIsNotNone(manifest["normalized_lufs"])
+            director_manifest = json.loads(
+                (out_dir / "director_segmentos.json").read_text(encoding="utf-8")
+            )
+            self.assertEqual(director_manifest["schema"], "local-tts-director/v1")
+            self.assertEqual(director_manifest["segments"][0]["emotion"], "Feliz")
 
     def test_manga_chatterbox_uses_argument_vector_without_shell_and_respects_guion(self):
-        manga_audio = Path(r"F:\IA en local\estudio-manga\herramientas\audio.py")
+        manga_audio = Path(__file__).resolve().parents[1] / "estudio-manga" / "herramientas" / "audio.py"
         source = manga_audio.read_text(encoding="utf-8")
         self.assertIn("shell=False", source)
         self.assertIn('"chatterbox"', source)
         self.assertIn("guion_archivo", source)
         self.assertIn("forzar_reconvertir=True", source)
+
+    def test_director_preview_only_writes_segments_without_synthesizing(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            guion = root / "guion.json"
+            out_dir = root / "voz"
+            guion.write_text(json.dumps({
+                "lineas": [
+                    {"id": "L01", "texto": "Estaba feliz. Luego grité de susto.", "pausa": 0.22},
+                ]
+            }, ensure_ascii=False), encoding="utf-8")
+
+            with patch("narration.analyze_with_director", return_value=[
+                {"text": "Estaba feliz.", "emotion": "Feliz"},
+                {"text": " Luego grité de susto.", "emotion": "Asustado"},
+            ]), patch.object(
+                app, "_sleep_qwen_proxy", return_value=(True, "asleep")
+            ), patch.object(app, "_get_model") as get_model:
+                rc = batch_tts.main([
+                    "--guion", str(guion),
+                    "--salida-dir", str(out_dir),
+                    "--director",
+                    "--solo-analizar-director",
+                ])
+
+            self.assertEqual(rc, 0)
+            get_model.assert_not_called()
+            director = json.loads(
+                (out_dir / "director_segmentos.json").read_text(encoding="utf-8")
+            )
+            self.assertEqual(
+                [segment["emotion"] for segment in director["segments"]],
+                ["Feliz", "Asustado"],
+            )
+            self.assertFalse((out_dir / "L01.wav").exists())
 
 
 if __name__ == "__main__":

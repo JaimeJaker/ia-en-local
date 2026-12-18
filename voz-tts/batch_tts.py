@@ -185,6 +185,10 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--seed", default="")
     parser.add_argument("--dispositivo", choices=["Auto", "GPU", "CPU"], default="Auto")
     parser.add_argument("--sin-normalizar", action="store_true")
+    parser.add_argument("--reanudar", action="store_true",
+                        help="Conservar WAV existentes y continuar solo las líneas pendientes")
+    parser.add_argument("--solo-analizar-director", action="store_true",
+                        help="Analizar emociones con Qwen y guardar el JSON, sin sintetizar audio")
     args = parser.parse_args(argv)
 
     lines = load_script(args.guion)
@@ -217,6 +221,30 @@ def main(argv: list[str] | None = None) -> int:
         except Exception as exc:
             raise SystemExit(f"No pude analizar el guion con el director: {exc}") from exc
         voice_app._sleep_qwen_proxy(wait=True)
+        director_path = output_dir / "director_segmentos.json"
+        director_payload = {
+            "schema": "local-tts-director/v1",
+            "source": str(args.guion),
+            "model": args.modelo,
+            "text": full_text,
+            "segments": director_segments,
+        }
+        director_path.write_text(
+            json.dumps(director_payload, ensure_ascii=False, indent=2),
+            encoding="utf-8",
+        )
+        emotion_counts: dict[str, int] = {}
+        for segment in director_segments:
+            emotion = str(segment.get("emotion", "Neutral"))
+            emotion_counts[emotion] = emotion_counts.get(emotion, 0) + 1
+        print(
+            "Interpretación automática:"
+            f" {len(director_segments)} segmentos;"
+            f" emociones={emotion_counts}"
+        )
+        print(f"Director JSON: {director_path}")
+        if args.solo_analizar_director:
+            return 0
 
     profiles = voice_app.PREFERENCES.get("profiles", voice_app.PROFILE_DEFAULTS)
     lexicon = voice_app.PREFERENCES.get("lexicon", {})
@@ -240,6 +268,20 @@ def main(argv: list[str] | None = None) -> int:
     started = time.time()
 
     for line, segments in zip(lines, per_line_segments):
+        output_path = output_dir / f"{line['id']}.wav"
+        if args.reanudar and output_path.is_file() and output_path.stat().st_size > 500:
+            manifest_lines.append({
+                "id": line["id"],
+                "text": line["text"],
+                "file": str(output_path),
+                "panels": line["panels"],
+                "pause": line["pause"],
+                "profile": args.perfil,
+                "seed": seed_value,
+                "resumed": True,
+            })
+            print(f"{line['id']} -> existente: {output_path}")
+            continue
         for seg in segments:
             seg["text"] = apply_lexicon(str(seg.get("text", "")), lexicon)
 
@@ -257,7 +299,6 @@ def main(argv: list[str] | None = None) -> int:
         if should_normalize:
             audio = normalize_lufs(audio, model.sr, lufs_target)
 
-        output_path = output_dir / f"{line['id']}.wav"
         sf.write(output_path, audio, model.sr, subtype="PCM_16")
         manifest_lines.append({
             "id": line["id"],
@@ -273,6 +314,7 @@ def main(argv: list[str] | None = None) -> int:
         print(f"{line['id']} -> {output_path}")
 
     manifest = {
+        "schema": "local-tts-batch/v1",
         "source": str(args.guion),
         "output_dir": str(output_dir),
         "voice": args.voz,

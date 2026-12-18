@@ -6,10 +6,10 @@ $WshShell = New-Object -ComObject WScript.Shell
 $shortcut = $WshShell.CreateShortcut($targetPath)
 
 $shortcut.TargetPath = 'cmd.exe'
-$shortcut.Arguments = '/c ""F:\IA en local\voz-tts\GeneradorDeVoz.bat"'
-$shortcut.WorkingDirectory = 'F:\IA en local\voz-tts'
+$shortcut.Arguments = '/c ""' + (Join-Path $PSScriptRoot 'GeneradorDeVoz.bat') + '""'
+$shortcut.WorkingDirectory = $PSScriptRoot
 $shortcut.WindowStyle = 1  # Ventana normal
-$shortcut.IconLocation = 'F:\IA en local\voz-tts\icono_voz.ico,0'
+$shortcut.IconLocation = (Join-Path $PSScriptRoot 'icono_voz.ico') + ',0'
 
 $shortcut.Save()
 Write-Host 'Acceso directo creado en el escritorio: Generador de Voz.lnk'

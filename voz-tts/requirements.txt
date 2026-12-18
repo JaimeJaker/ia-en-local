@@ -1,6 +1,6 @@
 # Entorno comprobado localmente: Python 3.11.9, Windows x64, CUDA 12.4.
 # Instalación desde PowerShell:
-#   & "C:\llm\envs\voz-tts\Scripts\python.exe" -m pip install -r requirements.txt
+#   python -m pip install -r requirements.txt
 #
 # Torch/Torchaudio con CUDA no están en PyPI: el índice extra los resuelve.
 # En un equipo sin GPU, sustituye las dos líneas de torch/torchaudio por

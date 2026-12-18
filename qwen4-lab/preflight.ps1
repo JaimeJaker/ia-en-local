@@ -1,6 +1,6 @@
 param(
-  [string]$Server = "C:\llm\llama.cpp\b13146\llama-server.exe",
-  [string]$ModelDir = "C:\llm\models\qwen4\UD-IQ2_XS"
+  [string]$Server = "",
+  [string]$ModelDir = ""
 )
 
 . (Join-Path (Split-Path -Parent $PSScriptRoot) 'paths.ps1')
@@ -50,15 +50,40 @@ if (-not (Test-Path $ModelDir)) {
       $label = "$($f.Name)  $gib GiB ($($f.Length) bytes)"
       $want = $null
       foreach ($k in $expect.Keys) { if ($f.Name -like $k) { $want = $expect[$k] } }
+      $isIq2 = $f.Name -like "*UD-IQ2_XS*"
       if ($f.Length -lt 1GB) {
         Bad "$label (placeholder de LFS: descarga real incompleta)"
-      } elseif ($want -and $f.Length -ne $want) {
+      } elseif ($want -and $isIq2 -and $f.Length -ne $want) {
         Bad "$label (esperado $want bytes; faltan $([math]::Round(($want - $f.Length)/1MB,1)) MB)"
+      } elseif ($want -and -not $isIq2) {
+        Ok "$label (quant distinto de IQ2_XS: no se compara el tamano exacto)"
       } else {
         Ok $label
       }
     }
     if ($gguf.Count -lt 2) { Warn "solo $($gguf.Count) shard(s); se esperan 2" }
+  }
+}
+
+Write-Host "`n== Vision ==" -ForegroundColor Cyan
+$mmproj = $MachinePaths.qwen_mmproj
+if (-not $mmproj) {
+  Warn "paths.local.json no define qwen_mmproj"
+} elseif (Test-Path -LiteralPath $mmproj) {
+  $mmSize = [math]::Round((Get-Item -LiteralPath $mmproj).Length / 1MB, 0)
+  Ok "$mmproj ($mmSize MB)"
+} else {
+  Warn "no existe el mmproj $mmproj (las imagenes daran HTTP 500)"
+}
+
+Write-Host "`n== Puertos ==" -ForegroundColor Cyan
+foreach ($port in 8080, 8082) {
+  $listener = Get-NetTCPConnection -LocalPort $port -State Listen -ErrorAction SilentlyContinue |
+    Select-Object -First 1
+  if ($listener) {
+    Warn "puerto $port ocupado por PID $($listener.OwningProcess)"
+  } else {
+    Ok "puerto $port libre"
   }
 }
 

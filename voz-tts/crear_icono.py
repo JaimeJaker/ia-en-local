@@ -1,6 +1,6 @@
 """Genera el icono del Generador de Voz local: icono_voz.png e icono_voz.ico.
 
-Ejecutar: & "C:\llm\envs\voz-tts\Scripts\python.exe" crear_icono.py
+Ejecutar: python crear_icono.py
 """
 from pathlib import Path
 from PIL import Image, ImageDraw, ImageFilter

@@ -19,24 +19,52 @@ Uso:
 """
 import argparse
 import asyncio
-import difflib
+import math
 import os
-import shutil
 import subprocess
+import sys
 import tempfile
 import wave
+from pathlib import Path
 
 from comun import (cargar_json, cargar_proyecto, dirs, guardar_json,
-                   normalizar, correr_ffmpeg, ffmpeg)
+                   normalizar, correr_ffmpeg)
+from compartido.alineacion import alinear_texto
+from compartido.workflow import validate_timeline
 
 SR = 48000
 
 
+def timeline_version(titulo, cierre, total, modo, lineas, sample_rate):
+    timeline = {
+        "schema": "local-timeline/v1",
+        "titulo": titulo,
+        "cierre": cierre,
+        "total": round(total, 3),
+        "sample_rate": sample_rate,
+        "modo": modo,
+        "lineas": lineas,
+        "cues": [
+            {
+                "id": ln["id"],
+                "start": ln["inicio"],
+                "end": ln["fin"],
+                "text": ln["texto"],
+                "panels": ln["paneles"],
+            }
+            for ln in lineas
+        ],
+    }
+    errors = validate_timeline(timeline)
+    if errors:
+        raise ValueError("Timeline generada inválida: " + "; ".join(errors))
+    return timeline
+
+
 def convertir_wav(origen, destino):
     """Convierte cualquier audio a WAV 48 kHz mono s16."""
-    subprocess.run([ffmpeg(), "-y", "-v", "error", "-i", origen,
-                    "-ar", str(SR), "-ac", "1", "-c:a", "pcm_s16le", destino],
-                   check=True)
+    correr_ffmpeg(["-i", origen, "-ar", str(SR), "-ac", "1",
+                   "-c:a", "pcm_s16le", destino], "convertir audio")
 
 
 def leer_frames(ruta):
@@ -73,8 +101,9 @@ async def sintetizar_edge(texto, voz, rate, destino_mp3):
 
 
 def modo_chatterbox(cfg, d, guion, guion_archivo="guion.json"):
-    python_exe = r"C:\llm\envs\voz-tts\Scripts\python.exe"
-    batch_script = r"F:\IA en local\voz-tts\batch_tts.py"
+    repo_root = Path(__file__).resolve().parents[2]
+    python_exe = str(cfg.get("chatterbox_python") or os.environ.get("CHATTERBOX_PYTHON") or sys.executable)
+    batch_script = str(cfg.get("chatterbox_batch_script") or repo_root / "voz-tts" / "batch_tts.py")
     guion_path = os.path.join(d["raiz"], guion_archivo)
     if not os.path.exists(python_exe):
         raise SystemExit(f"No existe el entorno local de voz: {python_exe}")
@@ -97,13 +126,15 @@ def modo_chatterbox(cfg, d, guion, guion_archivo="guion.json"):
     if bool(cfg.get("usar_director", False)):
         args.append("--director")
 
-    subprocess.run(args, check=True, shell=False)
+    subprocess.run(args, check=True, shell=False, timeout=3600)
     return modo_lineas(cfg, d, guion, usar_edge=False, forzar_reconvertir=True)
 
 
 def modo_lineas(cfg, d, guion, usar_edge=False, forzar_reconvertir=False):
     lineas = guion["lineas"]
     titulo, cierre = float(cfg["titulo_dur"]), float(cfg["cierre_dur"])
+    if not math.isfinite(titulo) or not math.isfinite(cierre) or titulo < 0 or cierre < 0:
+        raise SystemExit("titulo_dur y cierre_dur deben ser duraciones finitas no negativas.")
 
     if usar_edge:
         faltan = [ln for ln in lineas if not buscar_audio(d, ln["id"])]
@@ -121,6 +152,12 @@ def modo_lineas(cfg, d, guion, usar_edge=False, forzar_reconvertir=False):
 
     chunks, cursor, tl = [], titulo, []
     for ln in lineas:
+        try:
+            pausa = float(ln.get("pausa", cfg["pausa_defecto"]))
+        except (TypeError, ValueError):
+            raise SystemExit(f"Pausa inválida en {ln.get('id', 'línea sin ID')}.")
+        if not math.isfinite(pausa) or not 0.2 <= pausa <= 0.8:
+            raise SystemExit(f"La pausa de {ln.get('id', 'línea sin ID')} debe estar entre 0.2 y 0.8.")
         origen = buscar_audio(d, ln["id"])
         if not origen:
             raise SystemExit(
@@ -141,8 +178,8 @@ def modo_lineas(cfg, d, guion, usar_edge=False, forzar_reconvertir=False):
         inicio = cursor
         fin = inicio + dur
         chunks.append(frames)
-        cursor = fin + ln["pausa"]
-        chunks.append(silencio(ln["pausa"]))
+        cursor = fin + pausa
+        chunks.append(silencio(pausa))
         tl.append({"id": ln["id"], "texto": ln["texto"], "paneles": ln["paneles"],
                    "inicio": round(inicio, 3), "fin": round(fin, 3),
                    "dur": round(dur, 3)})
@@ -156,8 +193,7 @@ def modo_lineas(cfg, d, guion, usar_edge=False, forzar_reconvertir=False):
             w.writeframes(c)
         w.writeframes(silencio(cierre))
 
-    timeline = {"titulo": titulo, "cierre": cierre, "total": round(total, 3),
-                "sample_rate": SR, "modo": "lineas", "lineas": tl}
+    timeline = timeline_version(titulo, cierre, total, "lineas", tl, SR)
     guardar_json(os.path.join(d["build"], "timeline.json"), timeline)
     print(f"Narración: {total:.1f} s  ({len(tl)} líneas) -> {wav_out}")
     return timeline
@@ -167,79 +203,117 @@ def modo_narracion(cfg, d, guion):
     origen = os.path.join(d["voz"], "narracion.wav")
     if not os.path.exists(origen):
         raise SystemExit(f"No existe {origen}. Copia ahí la narración completa.")
-    titulo, cierre = float(cfg["titulo_dur"]), float(cfg["cierre_dur"])
-
-    tmp = tempfile.mkdtemp(prefix="manga_audio_")
-    wav = os.path.join(tmp, "narracion48.wav")
-    convertir_wav(origen, wav)
-    frames, n = leer_frames(wav)
-    dur_audio = n / SR
-
+    model_value = str(cfg.get("whisper_model_path") or "").strip()
+    model_path = Path(model_value).expanduser().resolve() if model_value else None
+    if model_path is None or not model_path.is_dir():
+        raise SystemExit(
+            "modo narracion requiere un modelo faster-whisper local. "
+            "Configura whisper_model_path en proyecto.json; no se descargan modelos."
+        )
     from faster_whisper import WhisperModel
-    print("Alineando texto con faster-whisper (small, CPU/int8)...")
-    modelo = WhisperModel("small", device="cpu", compute_type="int8")
-    segmentos, _ = modelo.transcribe(wav, language="es", word_timestamps=True,
-                                     vad_filter=False)
-    hyp = []
-    for seg in segmentos:
-        for w in (seg.words or []):
-            tok = normalizar(w.word)
-            if tok:
-                hyp.append((tok, float(w.start), float(w.end)))
-    # aplanar tokens reconocidos
-    hyp_tokens = [t for t, _, _ in hyp]
+    device = str(cfg.get("whisper_device", "cpu")).lower()
+    compute_type = str(cfg.get("whisper_compute_type", "int8"))
+    cpu_threads = int(cfg.get("whisper_cpu_threads", 4))
+    if device not in {"cpu", "cuda"} or not 1 <= cpu_threads <= 32:
+        raise SystemExit("whisper_device debe ser cpu/cuda y whisper_cpu_threads debe estar entre 1 y 32.")
 
-    ref_tokens, bordes = [], []
-    for ln in guion["lineas"]:
-        toks = normalizar(ln["texto"])
-        bordes.append((len(ref_tokens), len(ref_tokens) + len(toks)))
-        ref_tokens.extend(toks)
+    with tempfile.TemporaryDirectory(prefix="manga_audio_") as tmp:
+        wav = os.path.join(tmp, "narracion48.wav")
+        convertir_wav(origen, wav)
+        frames, n = leer_frames(wav)
+        dur_audio = n / SR
+        titulo, cierre = float(cfg["titulo_dur"]), float(cfg["cierre_dur"])
 
-    mapa = {}
-    sm = difflib.SequenceMatcher(None, ref_tokens, hyp_tokens, autojunk=False)
-    for a, b, size in sm.get_matching_blocks():
-        for k in range(size):
-            mapa[a + k] = b + k
+        print(f"Alineando texto con faster-whisper local ({model_path.name}, {device}/{compute_type})...")
+        modelo = WhisperModel(
+            str(model_path), device=device, compute_type=compute_type,
+            cpu_threads=cpu_threads, local_files_only=True,
+        )
+        segmentos, _ = modelo.transcribe(
+            wav, language="es", word_timestamps=True, vad_filter=False,
+        )
+        hyp = []
+        for seg in segmentos:
+            for word in (seg.words or []):
+                for token in normalizar(word.word):
+                    hyp.append((token, float(word.start), float(word.end)))
+        del segmentos
+        del modelo
 
-    def tiempo(i):
-        if i in mapa:
-            return hyp[mapa[i]][1], hyp[mapa[i]][2]
-        return None
+        ref_tokens, borders = [], []
+        for line in guion["lineas"]:
+            tokens = normalizar(line["texto"])
+            borders.append((len(ref_tokens), len(ref_tokens) + len(tokens)))
+            ref_tokens.extend(tokens)
+        alignment = alinear_texto(ref_tokens, [token for token, _, _ in hyp])
 
-    tl = []
-    cursor_prev = 0.0
-    for ln, (a, b) in zip(guion["lineas"], bordes):
-        inicio = fin = None
-        for i in range(a, b):
-            t = tiempo(i)
-            if t:
-                inicio = t[0] if inicio is None else inicio
-                fin = t[1]
-        if inicio is None or fin is None or fin <= inicio:
-            # proporcional entre el final anterior y el siguiente ancla
-            proporcion = max(1, b - a)
-            inicio = cursor_prev
-            fin = min(dur_audio, cursor_prev + proporcion * 0.35)
-        cursor_prev = fin
-        tl.append({"id": ln["id"], "texto": ln["texto"], "paneles": ln["paneles"],
-                   "inicio": round(titulo + inicio, 3),
-                   "fin": round(titulo + fin, 3),
-                   "dur": round(fin - inicio, 3)})
+        bounds = [None] * len(guion["lineas"])
+        for line_index, (start_token, end_token) in enumerate(borders):
+            matched = [hyp[alignment[index]] for index in range(start_token, end_token)
+                       if index in alignment]
+            if matched:
+                bounds[line_index] = (matched[0][1], matched[-1][2])
 
-    total = titulo + dur_audio + cierre
-    wav_out = os.path.join(d["voice"], "narracion.wav")
-    with wave.open(wav_out, "wb") as w:
-        w.setnchannels(1); w.setsampwidth(2); w.setframerate(SR)
-        w.writeframes(silencio(titulo))
-        w.writeframes(frames)
-        w.writeframes(silencio(cierre))
+        cursor = 0
+        while cursor < len(bounds):
+            if bounds[cursor] is not None:
+                cursor += 1
+                continue
+            group_start = cursor
+            while cursor < len(bounds) and bounds[cursor] is None:
+                cursor += 1
+            group_end = cursor
+            left = bounds[group_start - 1][1] if group_start else 0.0
+            right = bounds[group_end][0] if group_end < len(bounds) else dur_audio
+            if right <= left:
+                raise SystemExit(
+                    "No hay espacio temporal para alinear algunas líneas sin palabras reconocidas. "
+                    "Revisa el guion/audio o usa un WAV por línea."
+                )
+            weights = [max(1, borders[index][1] - borders[index][0])
+                       for index in range(group_start, group_end)]
+            total_weight = sum(weights)
+            elapsed = 0
+            for offset, weight in enumerate(weights):
+                index = group_start + offset
+                start = left + (right - left) * elapsed / total_weight
+                elapsed += weight
+                end = left + (right - left) * elapsed / total_weight
+                bounds[index] = (start, end)
 
-    timeline = {"titulo": titulo, "cierre": cierre, "total": round(total, 3),
-                "sample_rate": SR, "modo": "narracion", "lineas": tl}
-    guardar_json(os.path.join(d["build"], "timeline.json"), timeline)
-    print(f"Narración alineada: {total:.1f} s  ({len(tl)} líneas)")
-    shutil.rmtree(tmp, ignore_errors=True)
-    return timeline
+        lines = []
+        previous_end = 0.0
+        for line, times in zip(guion["lineas"], bounds):
+            start, end = times
+            start = max(previous_end, min(dur_audio, start))
+            end = min(dur_audio, max(start, end))
+            if end <= start:
+                raise SystemExit(
+                    f"No se pudo asignar duración positiva a {line['id']}; "
+                    "revisa la transcripción o usa WAVs individuales."
+                )
+            previous_end = end
+            lines.append({
+                "id": line["id"], "texto": line["texto"], "paneles": line["paneles"],
+                "inicio": round(titulo + start, 3),
+                "fin": round(titulo + end, 3),
+                "dur": round(end - start, 3),
+            })
+
+        total = titulo + dur_audio + cierre
+        wav_out = os.path.join(d["voice"], "narracion.wav")
+        with wave.open(wav_out, "wb") as output:
+            output.setnchannels(1)
+            output.setsampwidth(2)
+            output.setframerate(SR)
+            output.writeframes(silencio(titulo))
+            output.writeframes(frames)
+            output.writeframes(silencio(cierre))
+
+        timeline = timeline_version(titulo, cierre, total, "narracion", lines, SR)
+        guardar_json(os.path.join(d["build"], "timeline.json"), timeline)
+        print(f"Narración alineada: {total:.1f} s  ({len(lines)} líneas)")
+        return timeline
 
 
 def main():

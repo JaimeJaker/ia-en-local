@@ -3,8 +3,9 @@
 """
 Barrido automatico de configuraciones de llama-server para Qwen4-35B-A3B.
 
-Arranca y para el servidor por cada configuracion, calienta, mide 3 runs y
-guarda un CSV/JSON con la comparativa.
+Cada configuracion se lanza a traves de run_server.ps1 (el mismo lanzador que
+se usa en produccion), se calienta, se mide y se para. Asi el tuning no puede
+divergir de los flags reales del servidor.
 
 Ejemplos:
     python tune.py --suite cache
@@ -30,10 +31,7 @@ if hasattr(sys.stdout, "reconfigure"):
     sys.stdout.reconfigure(encoding="utf-8", errors="replace")
 
 HERE = Path(__file__).resolve().parent
-DEFAULT_SERVER = r"C:\llm\llama.cpp\b13146\llama-server.exe"
-DEFAULT_MODEL = (
-    r"C:\llm\models\qwen4\UD-IQ2_XS\Qwen4-35B-A3B-UD-IQ2_XS-00001-of-00002.gguf"
-)
+ROOT = HERE.parent
 PORT = 8090
 BASE = "http://127.0.0.1:%d" % PORT
 
@@ -43,7 +41,39 @@ PROMPT = (
 )
 
 
-def base_cfg(**over):
+def machine_paths() -> dict:
+    """Lee paths.local.json (o el ejemplo) de la raiz del proyecto."""
+    data = {}
+    for name in ("paths.example.json", "paths.local.json"):
+        path = ROOT / name
+        if not path.exists():
+            continue
+        try:
+            loaded = json.loads(path.read_text(encoding="utf-8"))
+        except (OSError, json.JSONDecodeError) as exc:
+            raise SystemExit("No se pudo leer %s: %s" % (path, exc)) from exc
+        if not isinstance(loaded, dict):
+            raise SystemExit("La configuración debe ser un objeto JSON: %s" % path)
+        data.update(loaded)
+    return data
+
+
+def default_server() -> str:
+    return str(machine_paths().get("llama_server_exe") or "")
+
+
+def default_model() -> str:
+    model_dir = machine_paths().get("qwen_model_dir")
+    if model_dir:
+        folder = Path(model_dir)
+        for pattern in ("*-00001-of-00002.gguf", "*.gguf"):
+            candidates = sorted(folder.glob(pattern))
+            if candidates:
+                return str(candidates[0])
+    return ""
+
+
+def base_cfg(**over) -> dict:
     cfg = dict(
         name="base",
         cache=1536,
@@ -54,48 +84,40 @@ def base_cfg(**over):
         threads=6,
         mtp=2,
         ctx=32768,
+        ctk="q8_0",
+        ctv="q8_0",
+        cache_reuse=256,
+        vision=False,
     )
     cfg.update(over)
     return cfg
 
 
-def make_cmd(server: str, model: str, cfg: dict) -> list[str]:
+def build_command(server: str, model: str, cfg: dict) -> list[str]:
+    """Comando PowerShell que lanza run_server.ps1 con los overrides del barrido."""
     cmd = [
-        server,
-        "-m", model,
-        "-ngl", "99",
-        "-ot", "per_layer_token_embd=CPU",
-        "--fit", "off",
-        "--load-mode", "mmap",
-        "--lazy-mode", "auto",
-        "-fa", "on",
-        "--jinja",
-        "-np", "1",
-        "-c", str(cfg["ctx"]),
-        "-ctk", "q8_0",
-        "-ctv", "q8_0",
-        "-b", str(cfg["batch"]),
-        "-ub", str(cfg["ubatch"]),
-        "-t", str(cfg["threads"]),
-        "-tb", str(cfg["threads"]),
-        "--alias", "qwen4",
-        "--host", "127.0.0.1",
-        "--port", str(PORT),
-        "--temp", "1.0",
-        "--top-p", "0.95",
-        "--top-k", "20",
-        "--min-p", "0.0",
+        "powershell.exe",
+        "-NoProfile",
+        "-NonInteractive",
+        "-ExecutionPolicy", "Bypass",
+        "-File", str(HERE / "run_server.ps1"),
+        "-Server", server,
+        "-Model", model,
+        "-Port", str(PORT),
+        "-Ctx", str(cfg["ctx"]),
+        "-Ctk", str(cfg.get("ctk", "q8_0")),
+        "-Ctv", str(cfg.get("ctv", "q8_0")),
+        "-Batch", str(cfg["batch"]),
+        "-Ubatch", str(cfg["ubatch"]),
+        "-Threads", str(cfg["threads"]),
+        "-MoeCache", str(cfg.get("cache", 0)),
+        "-MoeShare", str(cfg.get("share", 0.99)),
+        "-Ncmoe", str(cfg.get("ncmoe", 0)),
+        "-Mtp", str(cfg.get("mtp", 0)),
+        "-CacheReuse", str(cfg.get("cache_reuse", 256)),
     ]
-    if cfg.get("ncmoe"):
-        cmd += ["--n-cpu-moe", str(cfg["ncmoe"])]
-    elif cfg.get("cache", 0) > 0:
-        cmd += [
-            "-cmoe",
-            "--moe-cache-mib", str(cfg["cache"]),
-            "--moe-cache-cpu-share", str(cfg["share"]),
-        ]
-    if cfg.get("mtp", 0) > 0:
-        cmd += ["--spec-type", "draft-mtp", "--spec-draft-n-max", str(cfg["mtp"])]
+    if not cfg.get("vision", False):
+        cmd.append("-NoVision")
     return cmd
 
 
@@ -134,6 +156,8 @@ def payload(max_tokens: int) -> dict:
         "top_p": 0.95,
         "top_k": 20,
         "min_p": 0.0,
+        "presence_penalty": 0.0,
+        "repeat_penalty": 1.0,
         "reasoning_effort": "off",
         "chat_template_kwargs": {
             "reasoning_effort": "off",
@@ -148,7 +172,7 @@ def wait_ready(proc: subprocess.Popen, base: str, timeout: float = 900) -> float
     last = ""
     while time.perf_counter() - t0 < timeout:
         if proc.poll() is not None:
-            raise RuntimeError("llama-server termino con codigo %s" % proc.returncode)
+            raise RuntimeError("run_server.ps1/llama-server termino con codigo %s" % proc.returncode)
         try:
             with bench._open(base + "/health", None, 5) as r:
                 if r.status == 200 and '"ok"' in r.read().decode("utf-8", "replace"):
@@ -168,22 +192,26 @@ def run_one(server: str, model: str, cfg: dict, runs: int, max_tokens: int) -> d
 
     free_port(PORT)
     print("\n--- %s" % name)
-    print("    cache=%s share=%s ncmoe=%s b/ub=%s/%s t=%s mtp=%s ctx=%s"
+    print("    cache=%s share=%s ncmoe=%s b/ub=%s/%s t=%s mtp=%s ctx=%s kv=%s/%s cr=%s"
           % (cfg.get("cache"), cfg.get("share"), cfg.get("ncmoe"),
-             cfg["batch"], cfg["ubatch"], cfg["threads"], cfg.get("mtp"), cfg["ctx"]))
-    cmd = make_cmd(server, model, cfg)
+             cfg["batch"], cfg["ubatch"], cfg["threads"], cfg.get("mtp"), cfg["ctx"],
+             cfg.get("ctk"), cfg.get("ctv"), cfg.get("cache_reuse")))
+    cmd = build_command(server, model, cfg)
     print("    log: %s" % log_path.name)
 
     log_fh = open(log_path, "wb")
-    proc = subprocess.Popen(
-        cmd,
-        stdout=log_fh,
-        stderr=subprocess.STDOUT,
-        cwd=str(Path(server).parent),
-        creationflags=getattr(subprocess, "CREATE_NEW_PROCESS_GROUP", 0),
-    )
+    log_fh.write(("comando: " + subprocess.list2cmdline(cmd) + "\n\n").encode("utf-8"))
+    log_fh.flush()
+    proc = None
     t0 = time.perf_counter()
     try:
+        proc = subprocess.Popen(
+            cmd,
+            stdout=log_fh,
+            stderr=subprocess.STDOUT,
+            cwd=str(HERE),
+            creationflags=getattr(subprocess, "CREATE_NEW_PROCESS_GROUP", 0),
+        )
         wait_ready(proc, BASE, timeout=900)
         load_s = time.perf_counter() - t0
         print("    cargado en %.1f s" % load_s)
@@ -214,6 +242,7 @@ def run_one(server: str, model: str, cfg: dict, runs: int, max_tokens: int) -> d
         return {
             "name": name,
             "config": cfg,
+            "command": subprocess.list2cmdline(cmd),
             "load_s": round(load_s, 1),
             "decode_tps": round(sum(dec) / len(dec), 2) if dec else None,
             "prefill_tps": round(sum(pre) / len(pre), 2) if pre else None,
@@ -224,17 +253,18 @@ def run_one(server: str, model: str, cfg: dict, runs: int, max_tokens: int) -> d
     except Exception as exc:
         return {"name": name, "config": cfg, "error": "%s: %s" % (type(exc).__name__, exc)}
     finally:
-        try:
-            subprocess.run(
-                ["taskkill", "/F", "/T", "/PID", str(proc.pid)],
-                capture_output=True, text=True,
-            )
-        except Exception:
-            pass
-        try:
-            proc.wait(timeout=15)
-        except Exception:
-            pass
+        if proc is not None:
+            try:
+                subprocess.run(
+                    ["taskkill", "/F", "/T", "/PID", str(proc.pid)],
+                    capture_output=True, text=True,
+                )
+            except Exception:
+                pass
+            try:
+                proc.wait(timeout=15)
+            except Exception:
+                pass
         log_fh.close()
         time.sleep(5)
 
@@ -262,8 +292,10 @@ def suites(which: str, best_cache: int, cache_values: list[int]) -> list[dict]:
 
 def main(argv=None):
     ap = argparse.ArgumentParser(description="Auto-tuning de llama-server para Qwen4")
-    ap.add_argument("--server", default=DEFAULT_SERVER)
-    ap.add_argument("--model", default=DEFAULT_MODEL)
+    ap.add_argument("--server", default=None,
+                    help="llama-server.exe (por defecto, paths.local.json)")
+    ap.add_argument("--model", default=None,
+                    help="GGUF exacto (por defecto, primer shard de qwen_model_dir)")
     ap.add_argument("--suite", default="cache",
                     help="cache, share, ub, threads, mtp, all (coma-separados)")
     ap.add_argument("--best-cache", type=int, default=2048,
@@ -272,9 +304,21 @@ def main(argv=None):
                     help="valores de --moe-cache-mib para el suite 'cache'")
     ap.add_argument("--runs", type=int, default=3)
     ap.add_argument("--max-tokens", type=int, default=192)
+    ap.add_argument("--ctk", default="q8_0", help="tipo de KV cache K")
+    ap.add_argument("--ctv", default="q8_0", help="tipo de KV cache V")
+    ap.add_argument("--cache-reuse", type=int, default=256,
+                    help="--cache-reuse de run_server.ps1 (0 lo desactiva)")
+    ap.add_argument("--vision", action="store_true",
+                    help="deja vision activa (por defecto se pasa -NoVision)")
     ap.add_argument("--dry-run", action="store_true")
     args = ap.parse_args(argv)
 
+    args.server = args.server or default_server()
+    args.model = args.model or default_model()
+    if not args.server:
+        raise SystemExit("Configura llama_server_exe en paths.local.json o usa --server.")
+    if not args.model:
+        raise SystemExit("Configura qwen_model_dir en paths.local.json o usa --model.")
     if not Path(args.server).exists():
         raise SystemExit("No existe llama-server: %s" % args.server)
     if not Path(args.model).exists():
@@ -292,11 +336,16 @@ def main(argv=None):
         raise SystemExit("--cache-values vacio")
 
     configs = suites(which, args.best_cache, cache_vals)
+    for cfg in configs:
+        cfg["ctk"] = args.ctk
+        cfg["ctv"] = args.ctv
+        cfg["cache_reuse"] = args.cache_reuse
+        cfg["vision"] = args.vision
     print("Configuraciones a probar: %d (suite=%s)" % (len(configs), ",".join(sorted(which))))
     if args.dry_run:
         for cfg in configs:
             print("\n# %s" % cfg["name"])
-            print(" ".join('"%s"' % c if " " in c else c for c in make_cmd(args.server, args.model, cfg)))
+            print(subprocess.list2cmdline(build_command(args.server, args.model, cfg)))
         return
 
     results = []
@@ -316,13 +365,14 @@ def main(argv=None):
     with csv_path.open("w", newline="", encoding="utf-8") as fh:
         w = csv.writer(fh)
         w.writerow(["config", "cache", "share", "ncmoe", "batch", "ubatch",
-                    "threads", "mtp", "ctx", "load_s", "decode_tps",
-                    "prefill_tps", "vram_mb", "error"])
+                    "threads", "mtp", "ctx", "ctk", "ctv", "cache_reuse",
+                    "load_s", "decode_tps", "prefill_tps", "vram_mb", "error"])
         for r in results:
             c = r["config"]
             w.writerow([r["name"], c.get("cache"), c.get("share"), c.get("ncmoe"),
                         c.get("batch"), c.get("ubatch"), c.get("threads"),
-                        c.get("mtp"), c.get("ctx"), r.get("load_s"),
+                        c.get("mtp"), c.get("ctx"), c.get("ctk"), c.get("ctv"),
+                        c.get("cache_reuse"), r.get("load_s"),
                         r.get("decode_tps"), r.get("prefill_tps"),
                         r.get("vram_used_mb"), r.get("error")])
 

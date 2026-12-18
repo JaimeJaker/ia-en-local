@@ -1,6 +1,8 @@
 param(
-  [string]$Server = "C:\llm\llama.cpp\b13146\llama-server.exe",
-  [string]$ModelDir = "C:\llm\models\qwen4\UD-IQ2_XS",
+  [string]$Server = "",
+  [string]$ModelDir = "",
+  # Ruta exacta de un GGUF. Alias -Model para uso manual y desde tune.py.
+  [Alias("Model")][string]$ModelPath = "",
   [ValidateSet("", "fast", "work", "long")][string]$Profile = "",
   # 128k por defecto para coincidir con OpenCode V2; usa -Profile work para 64k.
   [int]$Ctx = 131072,
@@ -15,7 +17,7 @@ param(
   [double]$Temp = 1.0,
   [string]$Ctk = "q4_0",
   [string]$Ctv = "q4_0",
-  [string]$Mmproj = "C:\llm\models\qwen4\mmproj\mmproj-Qwen4-35B-A3B-Q8_0.gguf",
+  [string]$Mmproj = "",
   [switch]$Vision,
   [switch]$NoVision,
   [switch]$MmprojGpu,
@@ -73,14 +75,21 @@ if (-not (Test-Path $Server)) {
   throw "No existe llama-server: $Server"
 }
 
-$model = Get-ChildItem -Path $ModelDir -Filter "*-00001-of-00002.gguf" -File |
-  Select-Object -First 1
-if (-not $model) {
-  $model = Get-ChildItem -Path $ModelDir -Filter "*.gguf" -File |
-    Sort-Object Name | Select-Object -First 1
-}
-if (-not $model) {
-  throw "No hay ningun GGUF en $ModelDir"
+if ($ModelPath -ne "") {
+  if (-not (Test-Path -LiteralPath $ModelPath -PathType Leaf)) {
+    throw "No existe el modelo: $ModelPath"
+  }
+  $model = Get-Item -LiteralPath $ModelPath
+} else {
+  $model = Get-ChildItem -Path $ModelDir -Filter "*-00001-of-00002.gguf" -File |
+    Select-Object -First 1
+  if (-not $model) {
+    $model = Get-ChildItem -Path $ModelDir -Filter "*.gguf" -File |
+      Sort-Object Name | Select-Object -First 1
+  }
+  if (-not $model) {
+    throw "No hay ningun GGUF en $ModelDir"
+  }
 }
 
 $serverArgs = @(

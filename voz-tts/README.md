@@ -98,19 +98,79 @@ Este control es especialmente útil cuando:
 
 ## Narración segmentada y perfiles
 
+### Interpretación emocional automática
+
+En la pestaña **Texto a voz**, seleccionar **Automático** en **Perfil emocional /
+narrativo** o en **Estilo de narración** activa el análisis de emociones del
+director Qwen4. También puedes activar **Detectar emociones automáticamente**
+con perfiles manuales: Qwen analiza cada segmento y los perfiles seleccionados
+se aplican a los segmentos neutrales. Divide textos largos en segmentos y
+asigna emoción, hablante, intensidad y pausas. El botón **Analizar
+emociones (solo vista previa)** permite revisar el JSON sin sintetizar audio.
+La generación automática alterna los modelos para no mantenerlos cargados a la
+vez: libera Chatterbox, analiza con Qwen, descarga Qwen y sintetiza con
+Chatterbox. Al terminar —también si la síntesis se cancela o falla después del
+análisis— libera Chatterbox e intenta volver a cargar Qwen. La interfaz informa
+si no logra completar esa recarga. Una vez recargado, Qwen vuelve a ocupar su
+memoria en reposo; el proxy local puede descargarlo más tarde por inactividad.
+La opción **Liberar Chatterbox antes de analizar (vista previa)** solo aplica al
+botón de análisis y no cambia este ciclo de generación.
+
+La clasificación automática requiere que el proxy local de Qwen esté disponible
+en el endpoint configurado; el proxy puede iniciar el backend bajo demanda. Para
+que la alternancia sea segura, el backend debe estar administrado por ese proxy.
+Si no se confirma que Qwen quedó descargado —por ejemplo, porque otro lanzador
+lo mantiene activo— la app cancela la síntesis automática y muestra el motivo,
+en vez de cargar ambos modelos a la vez. Al detener Qwen se libera la memoria
+del proceso y deja de competir por CPU; Windows aún puede conservar caché de
+archivos. Para generar sin Qwen, selecciona una emoción concreta y un estilo
+distinto de **Automático**, y deja desactivada **Detectar emociones
+automáticamente**.
+La síntesis manual sigue disponible sin Qwen; el ciclo de alternancia solo se
+usa cuando se solicita interpretación automática.
+
+Para lotes completos, añade `--director`:
+
+```powershell
+C:\llm\envs\voz-tts\Scripts\python.exe -B `
+  "F:\IA en local\voz-tts\batch_tts.py" `
+  --guion "F:\ruta\guion.json" `
+  --salida-dir "F:\ruta\voz" `
+  --voz "Voz integrada" `
+  --perfil Neutral `
+  --director
+```
+
+Para analizar sin crear WAV:
+
+```powershell
+C:\llm\envs\voz-tts\Scripts\python.exe -B `
+  "F:\IA en local\voz-tts\batch_tts.py" `
+  --guion "F:\ruta\guion.json" `
+  --salida-dir "F:\ruta\voz" `
+  --director `
+  --solo-analizar-director
+```
+
+La interpretación queda guardada como `director_segmentos.json`. El lote
+normal también guarda este archivo junto a `lote_resultado.json`. Si revisas el
+JSON, el texto concatenado debe coincidir exactamente con el guion original.
+
 La pestaña **Texto a voz** conserva la voz integrada, las muestras guardadas y la clonación mediante `audio_prompt_path`. Incluye perfiles editables para Neutral, Feliz, Triste, Enfadado, Sorprendido, Asustado, Emocionado, Susurrante, Dramático, Humorístico, Narrador de documentales y Narrador de cuentos. En **Perfiles editables**, abre un perfil para ajustar su velocidad, exaggeration, CFG Weight y temperatura con controles deslizantes; **Guardar perfiles** los guarda en `preferencias.json` y **Restaurar recomendados** vuelve a los valores de fábrica y aplica los del perfil seleccionado a los controles de generación. Generar audio no escribe los perfiles: solo lo hacen esos dos botones.
 
 La variante comprobada localmente es `chatterbox-tts 0.1.7`, Python 3.11.9, PyTorch/Torchaudio 2.6.0+cu124, Gradio 6.8.0, NumPy 1.26.4, librosa 0.11.0, s3tokenizer 0.3.0, Transformers 5.2.0, Diffusers 0.29.0, resemble-perth 1.0.1, conformer 0.3.2, safetensors 0.5.3, pykakasi 2.3.0, pyloudnorm 0.2.0 y omegaconf 2.4.0. El metadato declara también `spacy-pkuseg`, que no está instalado en este entorno; la síntesis LatAm y la clonación CPU comprobadas no lo necesitaron. La clase real `ChatterboxMultilingualTTS.generate()` acepta `language_id`, `audio_prompt_path`, `exaggeration`, `cfg_weight`, `temperature`, `repetition_penalty`, `min_p` y `top_p`. El ajuste LatAm local usa `t3_es_mx_latam.safetensors` y S3Gen V3.
 
 **Límite importante:** esta variante no expone categorías emocionales (triste/feliz), instrucciones de estilo, control nativo de velocidad ni etiquetas como `[laugh]`. `exaggeration` modifica la condición de intensidad expresiva, no el tipo de emoción. Por eso los perfiles son valores iniciales configurables de parámetros reales, pero el resultado emocional depende de la voz, el texto y el modelo. «Susurrante» no fuerza un susurro nativo. `speed` se aplica después con estiramiento temporal de librosa, preservando tono en lo posible; cambios extremos pueden sonar menos naturales. `seed` se aplica externamente con el generador aleatorio de PyTorch porque `generate()` no tiene argumento `seed`.
 
-La división por frases y párrafos conserva exactamente los caracteres y el orden del texto. No se inyectan direcciones ni etiquetas al guion. Cada segmento se sintetiza con sus parámetros y se une con rampas breves y pausas configurables. La voz clonada se prepara una vez por trabajo y se reutiliza para sus segmentos. La opción de comparación genera en serie cuatro WAV (Neutral, Feliz, Triste y Dramático), no en paralelo; todos los segmentos usan la voz seleccionada.
+La división por frases y párrafos conserva exactamente los caracteres y el orden del texto. No se inyectan direcciones ni etiquetas al guion. Cada segmento se sintetiza con sus parámetros y se une con rampas breves y pausas configurables: Corta usa 0,04 s, Normal 0,10 s y Dramática 0,32 s. Se recorta el silencio sobrante al principio y al final de cada muestra sintetizada, conservando un pequeño margen y los silencios internos, para evitar que cada frase añada pausas largas involuntarias. La voz clonada se prepara una vez por trabajo y se reutiliza para sus segmentos. La opción de comparación genera en serie cuatro WAV (Neutral, Feliz, Triste y Dramático), no en paralelo; todos los segmentos usan la voz seleccionada.
+
+Los perfiles recomendados tienen contrastes mayores de intensidad expresiva para que las diferencias se perciban con más facilidad; sus velocidades nunca bajan de 1,0 para evitar que el estiramiento temporal vuelva extraña la voz. La emoción sigue siendo una aproximación de parámetros y no una categoría nativa de Chatterbox; se puede ajustar cada perfil desde **Perfiles editables**. El reproductor integrado de Gradio muestra el progreso, el tiempo transcurrido y la duración completa del WAV.
 
 ## Preferencias, historial y pruebas
 
 Antes de generar, escribe el nombre deseado en **Nombre del audio WAV**; se limpian caracteres no válidos y se añade fecha/identificador para no sobrescribir resultados. La página muestra la ruta completa de la carpeta local donde se guardan los WAV. El audio aparece en un solo reproductor con descarga integrada. Seleccionar una entrada del historial carga ese archivo en el mismo reproductor; **Actualizar historial** vuelve a leer `salidas/`. Las rutas de `voces/` y `salidas/` no cambian.
 
-El panel **Generación** aparece primero en la columna lateral. Al sintetizar, una barra visible en la página muestra el nombre de la etapa y el porcentaje de 0 a 100; se actualiza al avanzar por las frases y al guardar el WAV, sin reportar cada paso interno del muestreo.
+En pantallas amplias, **Controles de generación** permanece en la columna lateral. Si falta espacio horizontal o vertical, se convierte en una barra lateral compacta pegada al borde derecho, como el menú lateral de ChatGPT. Pulsa su icono para abrir el panel deslizable con todos los controles; al cerrarlo queda solo la barra de icono y el contenido no se desplaza debajo del guion. El encabezado principal tiene un estilo diferenciado de sus secciones internas. Al sintetizar, una barra visible en la página muestra el nombre de la etapa y el porcentaje de 0 a 100; se actualiza al avanzar por las frases y al guardar el WAV, sin reportar cada paso interno del muestreo.
 
 Pruebas offline de segmentación, validación JSON, persistencia, controles reales enviados al motor, unión/cancelación con TTS simulado:
 
@@ -150,7 +210,12 @@ Copy-Item .\respaldo\GeneradorDeVoz.bat.pre-cierre-navegador-20261213_112026.bak
 
 ## Fase 3: configuración e instalación reproducible
 
-La configuración central está en `config.json`. Puede reemplazarse temporalmente con variables `VOZ_PROJECT_DIR`, `VOZ_MODEL_DIR`, `VOZ_CACHE_DIR`, `VOZ_VENV_DIR`, `VOZ_SERVER_PORT`, `VOZ_PREVIEW_PORT`, `VOZ_GPU_LOAD_MIN_GIB`, `VOZ_GPU_KEEP_MIN_GIB`, `VOZ_OUTPUT_RETENTION_COUNT` y `VOZ_LUFS_TARGET`.
+La configuración portable está en `config.json`; los valores propios de la
+máquina pueden ir en `config.local.json` (ignorado por Git) y se aplican encima
+de los valores base. Las variables `VOZ_PROJECT_DIR`, `VOZ_MODEL_DIR`,
+`VOZ_CACHE_DIR`, `VOZ_VENV_DIR`, `VOZ_SERVER_PORT`, `VOZ_PREVIEW_PORT`,
+`VOZ_GPU_LOAD_MIN_GIB`, `VOZ_GPU_KEEP_MIN_GIB`, `VOZ_OUTPUT_RETENTION_COUNT` y
+`VOZ_LUFS_TARGET` tienen precedencia sobre ambos archivos.
 
 Para crear el entorno y fijar dependencias desde cero:
 

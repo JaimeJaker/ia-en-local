@@ -1,0 +1,92 @@
+GUION NARRATIVO — "EL ÚLTIMO ARCHIVO"
+Proyecto: estudio-remotion · Composición: ElUltimoArchivo
+Vídeo: 70 s · 1920×1080 · 30 fps · 5 escenas
+Generación de voz: Generador de Voz (Chatterbox) — SOLO lo ejecuta el usuario.
+
+REGLA DE SEGURIDAD (importante en este equipo)
+  Qwen y Chatterbox NO deben ejecutarse a la vez (CPU 83 W / 99 °C).
+  Cerrar siempre Qwen/OpenCode antes de abrir el Generador de Voz,
+  y cerrarlo antes de volver a Qwen.
+
+---------------------------------------------------------------
+ESCENA 1 · EL DESCUBRIMIENTO
+  Rango en el vídeo: 0 – 10 s
+  Duración máxima del audio: 10 s
+  Archivo esperado: E01.wav
+  Texto:
+    Era una noche completamente normal. Estaba trabajando
+    tranquilamente en su computadora cuando apareció una
+    advertencia que cambiaría todo.
+  Estimado a ritmo de narración normal (~2,7 palabras/s): 9–10 s.
+  ¡Está al límite! Si Chatterbox lo pasa de 10 s, avisarme para
+  alargar la escena 1 (no recortar sin confirmación).
+
+---------------------------------------------------------------
+ESCENA 2 · EL PROBLEMA
+  Rango en el vídeo: 10 – 22 s
+  Duración máxima del audio: 12 s
+  Archivo esperado: E02.wav
+  Texto:
+    Había demasiados archivos. Fotografías, documentos, vídeos
+    y carpetas que ni siquiera recordaba haber creado. Pero
+    entre todos ellos encontró algo extraño: un archivo llamado
+    NO_BORRAR.
+  Estimado: 11–12 s. Ajustar la velocidad de lectura si es largo.
+
+---------------------------------------------------------------
+ESCENA 3 · EL MISTERIO
+  Rango en el vídeo: 22 – 38 s
+  Duración máxima del audio: 16 s
+  Archivo esperado: E03.wav
+  Texto:
+    Movido por la curiosidad, decidió abrirlo. Lo que encontró
+    fue una frase que no tenía ningún sentido... Si estás
+    leyendo esto, significa que todavía lo recuerdas.
+  Estimado: 10–11 s. Se recomienda una pausa dramática antes de
+  la frase final ("Si estás leyendo esto...").
+
+---------------------------------------------------------------
+ESCENA 4 · LA REVELACIÓN
+  Rango en el vídeo: 38 – 55 s
+  Duración máxima del audio: 17 s
+  Archivo esperado: E04.wav
+  Texto:
+    Entonces lo recordó. Aquel archivo contenía recuerdos de
+    una época en la que tenía un amigo con quien compartía
+    prácticamente todo. Había olvidado aquellos momentos, pero
+    nunca había querido perderlos.
+  Estimado: 11–12 s. Hay margen para pausas emotivas.
+
+---------------------------------------------------------------
+ESCENA 5 · EL FINAL
+  Rango en el vídeo: 55 – 70 s
+  Duración máxima del audio: 15 s
+  Archivo esperado: E05.wav
+  Texto:
+    Finalmente liberó espacio. Eliminó cientos de archivos que
+    ya no necesitaba. Pero aquel pequeño documento permaneció
+    allí. Porque algunas cosas ocupan espacio en nuestro disco...
+    y otras ocupan un lugar en nuestra memoria.
+  Estimado: 13–15 s. Al límite: si pasa de 15 s, avisar.
+
+---------------------------------------------------------------
+RESUMEN
+  E01.wav  → Escena 1 · El descubrimiento · máx. 10 s
+  E02.wav  → Escena 2 · El problema       · máx. 12 s
+  E03.wav  → Escena 3 · El misterio       · máx. 16 s
+  E04.wav  → Escena 4 · La revelación     · máx. 17 s
+  E05.wav  → Escena 5 · El final          · máx. 15 s
+
+FLUJO PASO A PASO (para el usuario)
+  1. Cerrar Qwen / OpenCode por completo.
+  2. Abrir el Generador de Voz (Chatterbox) y cargar el guion
+     (este archivo .txt o el .json, según soporte la app).
+  3. Generar E01.wav … E05.wav.
+  4. Comprobar duraciones contra los máximos de cada escena.
+  5. Cerrar también el Generador de Voz.
+  6. Volver a Qwen/OpenCode y dar la ruta donde quedaron los WAV.
+
+Con la ruta de los WAV en la mano, la Sesión 2 (código + render)
+se hará automáticamente: los WAV se copian a
+  estudio-remotion\public\videos\el-ultimo-archivo\
+y se colocan al inicio de cada escena con <Audio>.

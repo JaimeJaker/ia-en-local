@@ -1,0 +1,593 @@
+{
+  "version": 1,
+  "descripcion": "Musica de fondo local CC0 1.0, curada por situacion para videos Remotion.",
+  "licencia": "CC0 1.0 (dominio publico, sin atribucion obligatoria)",
+  "volumen_nota": "Usa volumen_con_voz con narracion (0.10-0.16) y volumen_sin_voz si no hay voz (0.18-0.24).",
+  "pistas": [
+    {
+      "archivo": "2-am-debug-loop.mp3",
+      "titulo": "2 AM Debug Loop",
+      "situaciones": [
+        "estudio",
+        "programar",
+        "concentracion",
+        "noche"
+      ],
+      "autor": "Open Lo-Fi (btahir)",
+      "licencia": "CC0 1.0",
+      "origen_url": "https://github.com/btahir/open-lofi",
+      "descarga_url": "https://github.com/btahir/open-lofi/releases/download/v1.0.0/openlofi.zip",
+      "duracion_s": 117.8,
+      "energia": 4,
+      "volumen_con_voz": 0.12,
+      "volumen_sin_voz": 0.2
+    },
+    {
+      "archivo": "terminal-rain.mp3",
+      "titulo": "Terminal Rain",
+      "situaciones": [
+        "estudio",
+        "programar",
+        "tecnologia",
+        "lluvia"
+      ],
+      "autor": "Open Lo-Fi (btahir)",
+      "licencia": "CC0 1.0",
+      "origen_url": "https://github.com/btahir/open-lofi",
+      "descarga_url": "https://github.com/btahir/open-lofi/releases/download/v1.0.0/openlofi.zip",
+      "duracion_s": 123.76,
+      "energia": 4,
+      "volumen_con_voz": 0.12,
+      "volumen_sin_voz": 0.2
+    },
+    {
+      "archivo": "dusk-between-stoops.mp3",
+      "titulo": "Dusk Between Stoops",
+      "situaciones": [
+        "relajado",
+        "chill",
+        "cotidiano",
+        "atardecer"
+      ],
+      "autor": "Open Lo-Fi (btahir)",
+      "licencia": "CC0 1.0",
+      "origen_url": "https://github.com/btahir/open-lofi",
+      "descarga_url": "https://github.com/btahir/open-lofi/releases/download/v1.0.0/openlofi.zip",
+      "duracion_s": 132.24,
+      "energia": 4,
+      "volumen_con_voz": 0.12,
+      "volumen_sin_voz": 0.2
+    },
+    {
+      "archivo": "sunset-offbeat.mp3",
+      "titulo": "Sunset Offbeat",
+      "situaciones": [
+        "relajado",
+        "chill",
+        "presentacion",
+        "cotidiano"
+      ],
+      "autor": "Open Lo-Fi (btahir)",
+      "licencia": "CC0 1.0",
+      "origen_url": "https://github.com/btahir/open-lofi",
+      "descarga_url": "https://github.com/btahir/open-lofi/releases/download/v1.0.0/openlofi.zip",
+      "duracion_s": 158.96,
+      "energia": 4,
+      "volumen_con_voz": 0.12,
+      "volumen_sin_voz": 0.2
+    },
+    {
+      "archivo": "almost-floating.mp3",
+      "titulo": "Almost Floating",
+      "situaciones": [
+        "ambiente",
+        "meditacion",
+        "relajado",
+        "calma"
+      ],
+      "autor": "Open Lo-Fi (btahir)",
+      "licencia": "CC0 1.0",
+      "origen_url": "https://github.com/btahir/open-lofi",
+      "descarga_url": "https://github.com/btahir/open-lofi/releases/download/v1.0.0/openlofi.zip",
+      "duracion_s": 202.24,
+      "energia": 3,
+      "volumen_con_voz": 0.12,
+      "volumen_sin_voz": 0.2
+    },
+    {
+      "archivo": "deep-space-loop.mp3",
+      "titulo": "Deep Space Loop",
+      "situaciones": [
+        "espacio",
+        "ciencia",
+        "ambiente",
+        "tecnologia"
+      ],
+      "autor": "Open Lo-Fi (btahir)",
+      "licencia": "CC0 1.0",
+      "origen_url": "https://github.com/btahir/open-lofi",
+      "descarga_url": "https://github.com/btahir/open-lofi/releases/download/v1.0.0/openlofi.zip",
+      "duracion_s": 159.96,
+      "energia": 3,
+      "volumen_con_voz": 0.12,
+      "volumen_sin_voz": 0.2
+    },
+    {
+      "archivo": "storm-over-side-streets.mp3",
+      "titulo": "Storm Over Side Streets",
+      "situaciones": [
+        "lluvia",
+        "clima",
+        "naturaleza",
+        "dramatico"
+      ],
+      "autor": "Open Lo-Fi (btahir)",
+      "licencia": "CC0 1.0",
+      "origen_url": "https://github.com/btahir/open-lofi",
+      "descarga_url": "https://github.com/btahir/open-lofi/releases/download/v1.0.0/openlofi.zip",
+      "duracion_s": 160.72,
+      "energia": 4,
+      "volumen_con_voz": 0.12,
+      "volumen_sin_voz": 0.2
+    },
+    {
+      "archivo": "fireplace-loop.mp3",
+      "titulo": "Fireplace Loop",
+      "situaciones": [
+        "calidez",
+        "invierno",
+        "relajado",
+        "cotidiano"
+      ],
+      "autor": "Open Lo-Fi (btahir)",
+      "licencia": "CC0 1.0",
+      "origen_url": "https://github.com/btahir/open-lofi",
+      "descarga_url": "https://github.com/btahir/open-lofi/releases/download/v1.0.0/openlofi.zip",
+      "duracion_s": 93.88,
+      "energia": 4,
+      "volumen_con_voz": 0.12,
+      "volumen_sin_voz": 0.2
+    },
+    {
+      "archivo": "petals-in-the-breeze.mp3",
+      "titulo": "Petals in the Breeze",
+      "situaciones": [
+        "naturaleza",
+        "primavera",
+        "relajado",
+        "calma"
+      ],
+      "autor": "Open Lo-Fi (btahir)",
+      "licencia": "CC0 1.0",
+      "origen_url": "https://github.com/btahir/open-lofi",
+      "descarga_url": "https://github.com/btahir/open-lofi/releases/download/v1.0.0/openlofi.zip",
+      "duracion_s": 170.84,
+      "energia": 3,
+      "volumen_con_voz": 0.12,
+      "volumen_sin_voz": 0.2
+    },
+    {
+      "archivo": "old-photos-new-heart.mp3",
+      "titulo": "Old Photos New Heart",
+      "situaciones": [
+        "nostalgia",
+        "emotivo",
+        "recuerdos"
+      ],
+      "autor": "Open Lo-Fi (btahir)",
+      "licencia": "CC0 1.0",
+      "origen_url": "https://github.com/btahir/open-lofi",
+      "descarga_url": "https://github.com/btahir/open-lofi/releases/download/v1.0.0/openlofi.zip",
+      "duracion_s": 146.24,
+      "energia": 4,
+      "volumen_con_voz": 0.12,
+      "volumen_sin_voz": 0.2
+    },
+    {
+      "archivo": "scattered-sheet-music.mp3",
+      "titulo": "Scattered Sheet Music",
+      "situaciones": [
+        "nostalgia",
+        "emotivo",
+        "recuerdos",
+        "cierre"
+      ],
+      "autor": "Open Lo-Fi (btahir)",
+      "licencia": "CC0 1.0",
+      "origen_url": "https://github.com/btahir/open-lofi",
+      "descarga_url": "https://github.com/btahir/open-lofi/releases/download/v1.0.0/openlofi.zip",
+      "duracion_s": 179.88,
+      "energia": 4,
+      "volumen_con_voz": 0.12,
+      "volumen_sin_voz": 0.2
+    },
+    {
+      "archivo": "quiet-credits.mp3",
+      "titulo": "Quiet Credits",
+      "situaciones": [
+        "cierre",
+        "creditos",
+        "calidez",
+        "emotivo"
+      ],
+      "autor": "Open Lo-Fi (btahir)",
+      "licencia": "CC0 1.0",
+      "origen_url": "https://github.com/btahir/open-lofi",
+      "descarga_url": "https://github.com/btahir/open-lofi/releases/download/v1.0.0/openlofi.zip",
+      "duracion_s": 178.48,
+      "energia": 4,
+      "volumen_con_voz": 0.12,
+      "volumen_sin_voz": 0.2
+    },
+    {
+      "archivo": "end-scene-glow.mp3",
+      "titulo": "End Scene Glow",
+      "situaciones": [
+        "cierre",
+        "cine",
+        "emotivo",
+        "logro"
+      ],
+      "autor": "Open Lo-Fi (btahir)",
+      "licencia": "CC0 1.0",
+      "origen_url": "https://github.com/btahir/open-lofi",
+      "descarga_url": "https://github.com/btahir/open-lofi/releases/download/v1.0.0/openlofi.zip",
+      "duracion_s": 197.76,
+      "energia": 4,
+      "volumen_con_voz": 0.12,
+      "volumen_sin_voz": 0.2
+    },
+    {
+      "archivo": "bamboo-shadow-waltz.mp3",
+      "titulo": "Bamboo Shadow Waltz",
+      "situaciones": [
+        "zen",
+        "asiatico",
+        "calma",
+        "relajado"
+      ],
+      "autor": "Open Lo-Fi (btahir)",
+      "licencia": "CC0 1.0",
+      "origen_url": "https://github.com/btahir/open-lofi",
+      "descarga_url": "https://github.com/btahir/open-lofi/releases/download/v1.0.0/openlofi.zip",
+      "duracion_s": 161.64,
+      "energia": 3,
+      "volumen_con_voz": 0.12,
+      "volumen_sin_voz": 0.2
+    },
+    {
+      "archivo": "rooftop-slow-jam.mp3",
+      "titulo": "Rooftop Slow Jam",
+      "situaciones": [
+        "noche",
+        "romantico",
+        "chill",
+        "nocturno"
+      ],
+      "autor": "Open Lo-Fi (btahir)",
+      "licencia": "CC0 1.0",
+      "origen_url": "https://github.com/btahir/open-lofi",
+      "descarga_url": "https://github.com/btahir/open-lofi/releases/download/v1.0.0/openlofi.zip",
+      "duracion_s": 115.92,
+      "energia": 4,
+      "volumen_con_voz": 0.12,
+      "volumen_sin_voz": 0.2
+    },
+    {
+      "archivo": "rain-on-the-boulevard.mp3",
+      "titulo": "Rain on the Boulevard",
+      "situaciones": [
+        "lluvia",
+        "noche",
+        "jazz",
+        "relajado"
+      ],
+      "autor": "Open Lo-Fi (btahir)",
+      "licencia": "CC0 1.0",
+      "origen_url": "https://github.com/btahir/open-lofi",
+      "descarga_url": "https://github.com/btahir/open-lofi/releases/download/v1.0.0/openlofi.zip",
+      "duracion_s": 89.88,
+      "energia": 4,
+      "volumen_con_voz": 0.12,
+      "volumen_sin_voz": 0.2
+    },
+    {
+      "archivo": "after-school-rain.mp3",
+      "titulo": "After School Rain",
+      "situaciones": [
+        "nostalgia",
+        "lluvia",
+        "recuerdos",
+        "cotidiano"
+      ],
+      "autor": "Open Lo-Fi (btahir)",
+      "licencia": "CC0 1.0",
+      "origen_url": "https://github.com/btahir/open-lofi",
+      "descarga_url": "https://github.com/btahir/open-lofi/releases/download/v1.0.0/openlofi.zip",
+      "duracion_s": 97.28,
+      "energia": 4,
+      "volumen_con_voz": 0.12,
+      "volumen_sin_voz": 0.2
+    },
+    {
+      "archivo": "freepd-fresh-focus.mp3",
+      "titulo": "Fresh Focus",
+      "situaciones": [
+        "explicativo",
+        "tecnologia",
+        "presentacion",
+        "energia"
+      ],
+      "autor": "FreePD (Kevin MacLeod and contributors)",
+      "licencia": "CC0 1.0",
+      "origen_url": "https://freepd.com/upbeat.php",
+      "descarga_url": "https://github.com/OlegTestov/clipwright-music/releases/download/v2/freepd-fresh-focus.mp3",
+      "duracion_s": 124.0,
+      "energia": 6,
+      "volumen_con_voz": 0.12,
+      "volumen_sin_voz": 0.2,
+      "bpm": 103.4
+    },
+    {
+      "archivo": "freepd-abstract-anxiety.mp3",
+      "titulo": "Abstract Anxiety",
+      "situaciones": [
+        "tecnologia",
+        "tension",
+        "suspense",
+        "explicativo"
+      ],
+      "autor": "FreePD (Kevin MacLeod and contributors)",
+      "licencia": "CC0 1.0",
+      "origen_url": "https://freepd.com/misc.php",
+      "descarga_url": "https://github.com/OlegTestov/clipwright-music/releases/download/v2/freepd-abstract-anxiety.mp3",
+      "duracion_s": 268.85,
+      "energia": 7,
+      "volumen_con_voz": 0.12,
+      "volumen_sin_voz": 0.2,
+      "bpm": 152.0
+    },
+    {
+      "archivo": "freepd-aquarium.mp3",
+      "titulo": "Aquarium",
+      "situaciones": [
+        "explicativo",
+        "ciencia",
+        "minimal",
+        "tutorial"
+      ],
+      "autor": "FreePD (Kevin MacLeod and contributors)",
+      "licencia": "CC0 1.0",
+      "origen_url": "https://freepd.com/misc.php",
+      "descarga_url": "https://github.com/OlegTestov/clipwright-music/releases/download/v2/freepd-aquarium.mp3",
+      "duracion_s": 143.94,
+      "energia": 6,
+      "volumen_con_voz": 0.12,
+      "volumen_sin_voz": 0.2,
+      "bpm": 136.0
+    },
+    {
+      "archivo": "freepd-action-strike.mp3",
+      "titulo": "Action Strike",
+      "situaciones": [
+        "accion",
+        "manga",
+        "dramatico",
+        "tension"
+      ],
+      "autor": "FreePD (Kevin MacLeod and contributors)",
+      "licencia": "CC0 1.0",
+      "origen_url": "https://freepd.com/scoring.php",
+      "descarga_url": "https://github.com/OlegTestov/clipwright-music/releases/download/v2/freepd-action-strike.mp3",
+      "duracion_s": 134.44,
+      "energia": 8,
+      "volumen_con_voz": 0.12,
+      "volumen_sin_voz": 0.2,
+      "bpm": 117.5
+    },
+    {
+      "archivo": "freepd-emotional-blockbuster-2.mp3",
+      "titulo": "Emotional Blockbuster 2",
+      "situaciones": [
+        "epico",
+        "emotivo",
+        "logro",
+        "dramatico"
+      ],
+      "autor": "FreePD (Kevin MacLeod and contributors)",
+      "licencia": "CC0 1.0",
+      "origen_url": "https://freepd.com/epic.php",
+      "descarga_url": "https://github.com/OlegTestov/clipwright-music/releases/download/v2/freepd-emotional-blockbuster-2.mp3",
+      "duracion_s": 131.76,
+      "energia": 8,
+      "volumen_con_voz": 0.12,
+      "volumen_sin_voz": 0.2,
+      "bpm": 95.7
+    },
+    {
+      "archivo": "freepd-from-page-to-practice.mp3",
+      "titulo": "From Page to Practice",
+      "situaciones": [
+        "divertido",
+        "tutorial",
+        "ligero",
+        "explicativo"
+      ],
+      "autor": "FreePD (Kevin MacLeod and contributors)",
+      "licencia": "CC0 1.0",
+      "origen_url": "https://freepd.com/upbeat.php",
+      "descarga_url": "https://github.com/OlegTestov/clipwright-music/releases/download/v2/freepd-from-page-to-practice.mp3",
+      "duracion_s": 136.5,
+      "energia": 6,
+      "volumen_con_voz": 0.12,
+      "volumen_sin_voz": 0.2,
+      "bpm": 161.5
+    },
+    {
+      "archivo": "freepd-inspiration.mp3",
+      "titulo": "Inspiration",
+      "situaciones": [
+        "inspiracion",
+        "divertido",
+        "logro",
+        "presentacion"
+      ],
+      "autor": "FreePD (Kevin MacLeod and contributors)",
+      "licencia": "CC0 1.0",
+      "origen_url": "https://freepd.com/upbeat.php",
+      "descarga_url": "https://github.com/OlegTestov/clipwright-music/releases/download/v2/freepd-inspiration.mp3",
+      "duracion_s": 138.25,
+      "energia": 6,
+      "volumen_con_voz": 0.12,
+      "volumen_sin_voz": 0.2,
+      "bpm": 117.5
+    },
+    {
+      "archivo": "freepd-release-the-hybrids.mp3",
+      "titulo": "Release the Hybrids",
+      "situaciones": [
+        "epico",
+        "energia",
+        "logro",
+        "intro"
+      ],
+      "autor": "FreePD (Kevin MacLeod and contributors)",
+      "licencia": "CC0 1.0",
+      "origen_url": "https://freepd.com/epic.php",
+      "descarga_url": "https://github.com/OlegTestov/clipwright-music/releases/download/v2/freepd-release-the-hybrids.mp3",
+      "duracion_s": 124.09,
+      "energia": 7,
+      "volumen_con_voz": 0.12,
+      "volumen_sin_voz": 0.2,
+      "bpm": 92.3
+    },
+    {
+      "archivo": "freepd-magical-transition.mp3",
+      "titulo": "Magical Transition",
+      "situaciones": [
+        "jingle",
+        "transicion",
+        "intro",
+        "magia"
+      ],
+      "autor": "FreePD (Kevin MacLeod and contributors)",
+      "licencia": "CC0 1.0",
+      "origen_url": "https://freepd.com/misc.php",
+      "descarga_url": "https://github.com/OlegTestov/clipwright-music/releases/download/v2/freepd-magical-transition.mp3",
+      "duracion_s": 30.78,
+      "energia": 5,
+      "volumen_con_voz": 0.14,
+      "volumen_sin_voz": 0.21,
+      "bpm": 152.0
+    },
+    {
+      "archivo": "lyria-cinematic-pulse-3.mp3",
+      "titulo": "Cinematic Pulse 3",
+      "situaciones": [
+        "intro",
+        "teaser",
+        "dramatico",
+        "energia"
+      ],
+      "autor": "Clipwright maintainer (AI-generated)",
+      "licencia": "CC0 1.0",
+      "origen_url": "https://github.com/OlegTestov/clipwright-music",
+      "descarga_url": "https://github.com/OlegTestov/clipwright-music/releases/download/v2/lyria-cinematic-pulse-3.mp3",
+      "duracion_s": 64.05,
+      "energia": 7,
+      "volumen_con_voz": 0.12,
+      "volumen_sin_voz": 0.2,
+      "bpm": 143.6
+    },
+    {
+      "archivo": "duru-arcade-vibe.mp3",
+      "titulo": "Arcade Vibe",
+      "situaciones": [
+        "manga",
+        "arcade",
+        "retro",
+        "divertido"
+      ],
+      "autor": "DURU-AI (uncle-sheepsky)",
+      "licencia": "CC0 1.0",
+      "origen_url": "https://github.com/uncle-sheepsky/duru-ai-cc0-bgm",
+      "descarga_url": "https://raw.githubusercontent.com/uncle-sheepsky/duru-ai-cc0-bgm/main/mp3/duru-arcade-vibe.mp3",
+      "duracion_s": 62.6,
+      "energia": 4,
+      "volumen_con_voz": 0.12,
+      "volumen_sin_voz": 0.2
+    },
+    {
+      "archivo": "duru-rhythm-fever.mp3",
+      "titulo": "Rhythm Fever",
+      "situaciones": [
+        "accion",
+        "arcade",
+        "manga",
+        "energia"
+      ],
+      "autor": "DURU-AI (uncle-sheepsky)",
+      "licencia": "CC0 1.0",
+      "origen_url": "https://github.com/uncle-sheepsky/duru-ai-cc0-bgm",
+      "descarga_url": "https://raw.githubusercontent.com/uncle-sheepsky/duru-ai-cc0-bgm/main/mp3/duru-rhythm-fever.mp3",
+      "duracion_s": 88.8,
+      "energia": 5,
+      "volumen_con_voz": 0.12,
+      "volumen_sin_voz": 0.2
+    },
+    {
+      "archivo": "duru-roomscene-lofi.mp3",
+      "titulo": "Roomscene Lofi",
+      "situaciones": [
+        "estudio",
+        "relajado",
+        "programar",
+        "cotidiano"
+      ],
+      "autor": "DURU-AI (uncle-sheepsky)",
+      "licencia": "CC0 1.0",
+      "origen_url": "https://github.com/uncle-sheepsky/duru-ai-cc0-bgm",
+      "descarga_url": "https://raw.githubusercontent.com/uncle-sheepsky/duru-ai-cc0-bgm/main/mp3/duru-roomscene-lofi.mp3",
+      "duracion_s": 104.0,
+      "energia": 4,
+      "volumen_con_voz": 0.12,
+      "volumen_sin_voz": 0.2
+    },
+    {
+      "archivo": "mountainking-arcade-loop.mp3",
+      "titulo": "Mountain King Arcade Loop",
+      "situaciones": [
+        "retro",
+        "arcade",
+        "epico",
+        "divertido"
+      ],
+      "autor": "DURU-AI (uncle-sheepsky)",
+      "licencia": "CC0 1.0",
+      "origen_url": "https://github.com/uncle-sheepsky/duru-ai-cc0-bgm",
+      "descarga_url": "https://raw.githubusercontent.com/uncle-sheepsky/duru-ai-cc0-bgm/main/mp3/mountainking-arcade-loop.mp3",
+      "duracion_s": 40.5,
+      "energia": 4,
+      "volumen_con_voz": 0.12,
+      "volumen_sin_voz": 0.2
+    },
+    {
+      "archivo": "duru-rondo.mp3",
+      "titulo": "Rondo",
+      "situaciones": [
+        "intro",
+        "arcade",
+        "retro",
+        "divertido"
+      ],
+      "autor": "DURU-AI (uncle-sheepsky)",
+      "licencia": "CC0 1.0",
+      "origen_url": "https://github.com/uncle-sheepsky/duru-ai-cc0-bgm",
+      "descarga_url": "https://raw.githubusercontent.com/uncle-sheepsky/duru-ai-cc0-bgm/main/mp3/duru-rondo.mp3",
+      "duracion_s": 64.32,
+      "energia": 4,
+      "volumen_con_voz": 0.12,
+      "volumen_sin_voz": 0.2
+    }
+  ]
+}
