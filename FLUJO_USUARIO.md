@@ -209,6 +209,13 @@ cd "F:\IA en local"
 python .\estudio_local.py qa "F:\ruta\render_final.mp4" --width 1920 --height 1080 --fps 30
 ```
 
+Para añadir el QA profundo con FFmpeg (pantallas negras, congelamientos,
+silencios y volumen), agrega `--deep`:
+
+```powershell
+python .\estudio_local.py qa "F:\ruta\render_final.mp4" --width 1920 --height 1080 --fps 30 --deep
+```
+
 Conserva estos archivos:
 
 - fuente original;

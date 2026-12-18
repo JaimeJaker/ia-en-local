@@ -304,6 +304,96 @@ class SharedUtilitiesTests(unittest.TestCase):
                 with contextlib.redirect_stdout(io.StringIO()):
                     self.assertEqual(media.verificar_mp4(str(video), 320, 180, 12), 1)
 
+    def test_quality_scan_parses_ffmpeg_filters_and_loudness(self):
+        stderr = "\n".join([
+            "[blackdetect @ 000] black_start:1 black_end:2.5 black_duration:1.5",
+            "[freezedetect @ 000] lavfi.freezedetect.freeze_start: 4",
+            "[freezedetect @ 000] lavfi.freezedetect.freeze_duration: 3.2",
+            "[freezedetect @ 000] lavfi.freezedetect.freeze_end: 7.2",
+            "[silencedetect @ 000] silence_start: 0.2",
+            "[silencedetect @ 000] silence_end: 1.0 | silence_duration: 0.8",
+            "[Parsed_ebur128_1 @ 000] Summary:",
+            "[Parsed_ebur128_1 @ 000]   Integrated loudness:",
+            "[Parsed_ebur128_1 @ 000]     I:         -18.4 LUFS",
+            "[Parsed_ebur128_1 @ 000]   Loudness range:",
+            "[Parsed_ebur128_1 @ 000]     LRA:         4.2 LU",
+            "[Parsed_ebur128_1 @ 000]   True peak:",
+            "[Parsed_ebur128_1 @ 000]     Peak:       -1.1 dBFS",
+        ])
+        completed = SimpleNamespace(returncode=0, stderr=stderr, stdout="")
+        with tempfile.TemporaryDirectory() as temporary:
+            video = Path(temporary) / "sample.mp4"
+            video.write_bytes(b"synthetic")
+            with patch.object(qa, "resolve_ffmpeg", return_value="ffmpeg"), patch.object(
+                qa.subprocess, "run", return_value=completed
+            ) as run:
+                quality = qa.scan_video_quality(video, has_audio=True, duration=10.0)
+        self.assertEqual(quality["black"], [{"start": 1.0, "end": 2.5, "duration": 1.5}])
+        self.assertEqual(quality["freeze"], [{"start": 4.0, "end": 7.2, "duration": 3.2}])
+        self.assertEqual(quality["silence"], [{"start": 0.2, "end": 1.0, "duration": 0.8}])
+        self.assertEqual(quality["loudness_lufs"], -18.4)
+        self.assertEqual(quality["true_peak_db"], -1.1)
+        self.assertEqual(quality["loudness_range_lu"], 4.2)
+        command = run.call_args.args[0]
+        self.assertIn("blackdetect", " ".join(command))
+        self.assertIn("ebur128", " ".join(command))
+
+    def test_quality_scan_without_audio_skips_audio_filters(self):
+        completed = SimpleNamespace(returncode=0, stderr="", stdout="")
+        with tempfile.TemporaryDirectory() as temporary:
+            video = Path(temporary) / "sample.mp4"
+            video.write_bytes(b"synthetic")
+            with patch.object(qa, "resolve_ffmpeg", return_value="ffmpeg"), patch.object(
+                qa.subprocess, "run", return_value=completed
+            ) as run:
+                quality = qa.scan_video_quality(video, has_audio=False)
+        command = run.call_args.args[0]
+        self.assertNotIn("-af", command)
+        self.assertNotIn("silencedetect", " ".join(command))
+        self.assertEqual(quality["silence"], [])
+
+    def test_deep_qa_is_opt_in_and_reports_quality_findings(self):
+        metadata = {
+            "width": 1920, "height": 1080, "fps": 30.0, "duration": 10.0,
+            "has_audio": True,
+        }
+        quality = {
+            "black": [{"start": 1.0, "end": 2.0, "duration": 1.0}],
+            "freeze": [{"start": 4.0, "end": 7.0, "duration": 3.0}],
+            "silence": [{"start": 8.0, "end": 9.5, "duration": 1.5}],
+            "loudness_lufs": -18.0,
+            "true_peak_db": -1.0,
+            "loudness_range_lu": 3.0,
+        }
+        with patch.object(qa, "probe_video", return_value=metadata), patch.object(
+            qa, "scan_video_quality", return_value=quality
+        ) as scan:
+            _, shallow_findings = qa.check_video("sample.mp4")
+            scan.assert_not_called()
+            self.assertEqual(shallow_findings, [])
+            deep_metadata, deep_findings = qa.check_video("sample.mp4", deep=True)
+        self.assertTrue(any("Pantalla negra" in item for item in deep_findings))
+        self.assertTrue(any("Imagen congelada" in item for item in deep_findings))
+        self.assertTrue(any("Silencio de 1.50s" in item for item in deep_metadata["quality"]["warnings"]))
+        self.assertEqual(deep_metadata["quality"]["findings"], deep_findings)
+
+    def test_deep_qa_marks_mostly_silent_audio_as_finding(self):
+        metadata = {"width": 1920, "height": 1080, "fps": 30.0, "duration": 10.0, "has_audio": True}
+        quality = {
+            "black": [], "freeze": [],
+            "silence": [{"start": 0.0, "end": 10.0, "duration": 10.0}],
+            "loudness_lufs": -70.0, "true_peak_db": None, "loudness_range_lu": None,
+        }
+        findings, warnings = qa.assess_video_quality(metadata, quality)
+        self.assertTrue(any("casi toda silencio" in item for item in findings))
+        self.assertFalse(warnings)
+
+    def test_qa_rejects_invalid_deep_thresholds(self):
+        with patch.object(qa, "probe_video") as probe:
+            with self.assertRaises(ValueError):
+                qa.check_video("sample.mp4", deep=True, black_min=0)
+            probe.assert_not_called()
+
     def test_qa_rejects_invalid_expected_fps_before_probing(self):
         with patch.object(qa, "probe_video") as probe:
             with self.assertRaises(ValueError):

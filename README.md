@@ -32,7 +32,17 @@ python .\estudio_local.py artifact-add "F:\proyecto-manga" final "build\final\vi
 python .\estudio_local.py qa-project "F:\proyecto-manga" --width 1920 --height 1080 --fps 30
 python .\estudio_local.py qa "F:\proyecto-manga\build\final\video.mp4" --width 1920 --height 1080 --fps 30
 python .\estudio_local.py ocr "F:\proyecto-manga\hojas\panel_001.png" --language spa
+
+# QA profundo opcional con FFmpeg (pantallas negras, congelamientos, silencios y volumen)
+python .\estudio_local.py qa "F:\proyecto-manga\build\final\video.mp4" --width 1920 --height 1080 --fps 30 --deep
+python .\estudio_local.py qa-project "F:\proyecto-manga" --width 1920 --height 1080 --fps 30 --deep
 ```
+
+Con `--deep` se ejecutan `blackdetect`, `freezedetect`, `silencedetect` y
+`ebur128`: las pantallas negras y los congelamientos que superen los umbrales
+son hallazgos; los silencios parciales y el volumen fuera de rango se informan
+como avisos. Los umbrales se ajustan con `--black-min` (0,5 s por defecto),
+`--freeze-min` (3 s) y `--silence-min` (2 s).
 
 Si `init` no recibe `--output`, guarda el manifiesto en la carpeta fuente cuando
 `--source` sea un directorio, o en la carpeta padre cuando sea un archivo. El
@@ -349,7 +359,7 @@ C:\llm\envs\voz-tts\Scripts\python.exe -B voz-tts\batch_tts.py `
 | Voz Gradio normal | `127.0.0.1:7860` | `C:\llm\envs\voz-tts` (Python 3.11.9) |
 | Voz Gradio vista previa | `127.0.0.1:7861` | `C:\llm\envs\voz-tts` (Python 3.11.9) |
 | MCP video-vision | servidor local MCP | `C:\Users\JaimeJaker\AppData\Local\opencode-video-vision\venv` (Python 3.13) |
-| Manim | ejecución local | `C:\videos\.pytools\venv` |
+| Manim | ejecución local | `paths.local.json` → `venv_manim` (`...\videos\.pytools\venv`) |
 
 ## Qué no hace / limitaciones
 

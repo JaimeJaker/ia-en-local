@@ -14,7 +14,13 @@ if str(ROOT) not in sys.path:
 
 from compartido.coordinator import diagnose
 from compartido.ocr import ocr_image
-from compartido.qa import check_project, check_video
+from compartido.qa import (
+    DEFAULT_BLACK_MIN,
+    DEFAULT_FREEZE_MIN,
+    DEFAULT_SILENCE_MIN,
+    check_project,
+    check_video,
+)
 from compartido.workflow import (
     MANIFEST_NAME,
     add_artifact,
@@ -141,8 +147,17 @@ def command_qa(args: argparse.Namespace) -> int:
         height=args.height,
         fps=args.fps,
         require_audio=not args.no_audio,
+        deep=args.deep,
+        black_min=args.black_min,
+        freeze_min=args.freeze_min,
+        silence_min=args.silence_min,
     )
     print(json.dumps(metadata, ensure_ascii=False, indent=2))
+    quality = metadata.get("quality")
+    if isinstance(quality, dict) and quality.get("warnings"):
+        print("AVISOS:")
+        for warning in quality["warnings"]:
+            print(f"  - {warning}")
     if findings:
         print("FALLOS:")
         for finding in findings:
@@ -162,6 +177,10 @@ def command_qa_project(args: argparse.Namespace) -> int:
         height=args.height,
         fps=args.fps,
         require_audio=not args.no_audio,
+        deep=args.deep,
+        black_min=args.black_min,
+        freeze_min=args.freeze_min,
+        silence_min=args.silence_min,
     )
     print(json.dumps(report, ensure_ascii=False, indent=2))
     return 0 if report["passed"] else 1
@@ -173,6 +192,17 @@ def command_ocr(args: argparse.Namespace) -> int:
     if args.output:
         Path(args.output).write_text(text, encoding="utf-8")
     return 0
+
+
+def _add_quality_args(parser: argparse.ArgumentParser) -> None:
+    parser.add_argument(
+        "--deep",
+        action="store_true",
+        help="Analiza pantallas negras, congelamientos, silencios y volumen con FFmpeg",
+    )
+    parser.add_argument("--black-min", type=float, default=DEFAULT_BLACK_MIN)
+    parser.add_argument("--freeze-min", type=float, default=DEFAULT_FREEZE_MIN)
+    parser.add_argument("--silence-min", type=float, default=DEFAULT_SILENCE_MIN)
 
 
 def build_parser() -> argparse.ArgumentParser:
@@ -221,6 +251,7 @@ def build_parser() -> argparse.ArgumentParser:
     qa.add_argument("--height", type=int, default=1080)
     qa.add_argument("--fps", type=float, default=30)
     qa.add_argument("--no-audio", action="store_true")
+    _add_quality_args(qa)
     qa.set_defaults(func=command_qa)
     project_qa = sub.add_parser("qa-project", help="Validar artefactos registrados de un proyecto")
     project_qa.add_argument("path", help="Manifiesto o carpeta del proyecto")
@@ -228,6 +259,7 @@ def build_parser() -> argparse.ArgumentParser:
     project_qa.add_argument("--height", type=int, default=1080)
     project_qa.add_argument("--fps", type=float, default=30)
     project_qa.add_argument("--no-audio", action="store_true")
+    _add_quality_args(project_qa)
     project_qa.set_defaults(func=command_qa_project)
     ocr = sub.add_parser("ocr", help="OCR local opcional de una imagen")
     ocr.add_argument("image")
