@@ -85,6 +85,8 @@ Comandos útiles:
 
 ```text
 /crear-manga "F:\ruta\proyecto"
+/crear-voz "F:\ruta\narración.txt" "F:\ruta\proyecto\voz"
+/estado-proyecto "F:\ruta\proyecto"
 /watch-video "F:\ruta\video.mp4"
 /revisar-render "F:\ruta\borrador.mp4" "F:\ruta\guion.json"
 ```

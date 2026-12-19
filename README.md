@@ -93,8 +93,9 @@ python -B -m unittest -v test_compartido.py
 | Ruta | Función |
 |---|---|
 | `opencode.jsonc` | Configuración activa de OpenCode V2: modelo predeterminado `local/qwen4` y MCP local `video-vision`. |
-| `.opencode/commands/` | Comandos `/watch-video`, `/setup-video-vision`, `/revisar-render`, `/crear-manga`, `/crear-video-remotion`, `/mi-video-remotion`, `/animacion-2d-remotion` y `/sfx-remotion`. |
-| `.opencode/skills/video-perception/` | Instrucciones que guían al agente al analizar vídeos. |
+| `.opencode/commands/` | Comandos `/watch-video`, `/setup-video-vision`, `/revisar-render`, `/crear-manga`, `/crear-voz`, `/estado-proyecto`, `/crear-video-remotion`, `/mi-video-remotion`, `/animacion-2d-remotion` y `/sfx-remotion`. |
+| `.opencode/skills/` | Skills de proyecto: `video-perception` (análisis de vídeo), `voz-tts-local` (Chatterbox en dos sesiones), `estudio-manga` (pipeline de manga), `estudio-local-qa` (orquestador y QA) y `audio-local` (SFX y música). |
+| `.opencode/PLAN_MEJORAS.md` | Plan completo de mejoras del agente (fases 1–3) para no perderlo entre sesiones. |
 | `video-vision/` | Servidor MCP audiovisual, configuración de ejemplo, dependencias de audio y pruebas. |
 | `qwen4-lab/` | Arranque de `llama-server`, proxy local, chat/agente de laboratorio, benchmarks y ajuste de rendimiento. |
 | `estudio-remotion/` | Proyecto Remotion (React + TypeScript) con Chrome Headless Shell y skills oficiales para crear vídeos desde OpenCode. |

@@ -14,11 +14,13 @@ externos, Remotion Lambda, Edge TTS ni descargas automáticas de modelos.
 - `qwen4-lab\`: proxy local de Qwen (`127.0.0.1:8082`) y `llama-server`
   (`127.0.0.1:8080`).
 - Comandos de OpenCode en `.opencode\commands\`: `/watch-video`,
-  `/setup-video-vision`, `/revisar-render`, `/crear-manga`,
-  `/crear-video-remotion`, `/mi-video-remotion`, `/animacion-2d-remotion`,
-  `/sfx-remotion`.
-- Skills en `.opencode\skills\`; skills oficiales de Remotion en
-  `estudio-remotion\.agents\skills\`.
+  `/setup-video-vision`, `/revisar-render`, `/crear-manga`, `/crear-voz`,
+  `/estado-proyecto`, `/crear-video-remotion`, `/mi-video-remotion`,
+  `/animacion-2d-remotion`, `/sfx-remotion`.
+- Skills de proyecto en `.opencode\skills\`: `video-perception`,
+  `voz-tts-local`, `estudio-manga`, `estudio-local-qa` y `audio-local`; skills
+  oficiales de Remotion en `estudio-remotion\.agents\skills\`.
+- Plan de mejoras del agente (fases 1–3): `.opencode\PLAN_MEJORAS.md`.
 
 ## Code mode / ejecución de herramientas
 

@@ -1,0 +1,104 @@
+# Plan de mejoras del agente local (OpenCode + Qwen4)
+
+Fecha: 19-12-2026
+Estado: **Fase 1 implementada**; Fases 2 y 3 pendientes (opcionales).
+
+Este archivo guarda el plan completo para que no se pierda aunque se cierre la
+sesión. Está versionado en Git dentro de `.opencode\`.
+
+## Situación de partida (inventario verificado)
+
+| Pieza | Antes de este plan |
+|---|---|
+| MCP | 1 servidor local (`video-vision`) con 8 tools: `video_info`, `video_transcribe`, `video_analyze`, `video_detail`, `video_frame`, `video_ocr`, `video_configure`, `video_setup` |
+| Skills | 1 de proyecto (`video-perception`), 1 global (`video-manim`), 3 integradas (`browser`, `opencode`, `report`) y 14 oficiales de Remotion en `estudio-remotion\.agents\skills\` (solo referencia) |
+| Comandos | 8 de proyecto + 2 globales |
+| Subagentes propios | Ninguno (solo `explore` y `general` integrados) |
+| Plugins | Ninguno |
+| Permisos shell | Solo lectura muy básica permitida sin preguntar; el resto pide confirmación |
+
+`qwen4-lab\agent.py` (8 tools) y Llama Chat (`--tools all`) son interfaces
+aparte, no forman parte de OpenCode. Chatterbox/voz-tts tiene 0 tools, 0 skills
+y 0 MCP: es un modelo TTS, no un agente.
+
+## Criterios generales
+
+- Todo local: sin servicios externos, Edge TTS, Remotion Lambda ni descargas.
+- No instalar paquetes npm/pip nuevos sin permiso.
+- No ejecutar Qwen y Chatterbox a la vez; los lanzadores y `guard_model.ps1`
+  bloquean el arranque. El agente no arranca modelos de voz ni de texto.
+- No sobrescribir ni borrar archivos del usuario.
+- `opencode.jsonc`, `opencode.v2.jsonc` y la config global tienen reglas
+  `edit: deny` para el agente: cualquier cambio de permisos lo aplica el usuario
+  a mano (o lo autoriza expresamente). Las skills y comandos nuevos no
+  necesitan tocar la configuración.
+- Responder en español; cambios verificados con tests offline y `ruff`.
+
+## Fase 1 — Skills y comandos de proyecto (implementada)
+
+Objetivo: empaquetar como skills y comandos el conocimiento que ya existe en
+los README, sin tocar código de las aplicaciones.
+
+Archivos creados:
+
+1. `.opencode\skills\voz-tts-local\SKILL.md`
+   - Flujo en dos sesiones Qwen/Chatterbox, guardas, `batch_tts.py`,
+     formatos de guion JSON/TXT, `--director`/`--reanudar`, tests offline.
+2. `.opencode\skills\estudio-manga\SKILL.md`
+   - Pipeline (CBZ → páginas → paneles → guion → WAV → timeline → assets →
+     borrador), formato de `guion.json` y `proyecto.json`, QA y revisión visual.
+3. `.opencode\skills\estudio-local-qa\SKILL.md`
+   - Uso de `estudio_local.py` (`diagnose`, `status-runtime`, `guard`,
+     `validate`, `run`, `qa`, `revision-visual`, `qa-project`, `ocr`), umbrales
+     de `--deep` y cómo interpretar hallazgos.
+4. `.opencode\skills\audio-local\SKILL.md`
+   - Catálogos `sfx-locales` y `musica-fondo`, volúmenes, licencias, claves
+     `sfx`/`musica` en `historia.json` y `timeline.json`, componentes Remotion.
+5. `.opencode\commands\crear-voz.md` (`/crear-voz`)
+   - Prepara `guion_chatterbox.json`/`.txt` y explica los pasos manuales sin
+     arrancar Chatterbox.
+6. `.opencode\commands\estado-proyecto.md` (`/estado-proyecto`)
+   - Diagnóstico local + `status-runtime` + estado del manifiesto, solo lectura.
+
+Documentación actualizada: `AGENTS.md`, `README.md`, `FLUJO_USUARIO.md`.
+
+Pruebas: revisión de frontmatter/UTF-8 de los `.md` nuevos, tests existentes y
+`ruff` (no hay cambios de código funcional).
+
+## Fase 2 — Subagente y pulido de comandos (pendiente)
+
+7. **Subagente `qa-local`** de solo lectura: ejecuta tests offline, `ruff` y QA
+   de vídeo y devuelve un informe, para no ensuciar el contexto principal.
+   - Verificar antes la ruta y el formato de agentes de la versión instalada
+     de OpenCode (la documentación web está bloqueada por la lista blanca).
+8. Revisar los 8 comandos actuales para que enlacen a las skills nuevas y no
+   dupliquen instrucciones.
+9. **Permisos** (lo aplica el usuario a mano en `opencode.jsonc` y
+   `opencode.v2.jsonc`, y en la config global si se quiere): permitir sin
+   preguntar los comandos de solo lectura:
+   - `*python.exe *estudio_local.py diagnose*`
+   - `*python.exe *estudio_local.py status-runtime*`
+   - `*python.exe *estudio_local.py validate*`
+   - `*python.exe *estudio_local.py status*`
+   - `*python.exe -m unittest*` (tests offline; nunca cargan pesos)
+
+## Fase 3 — MCP nuevo (opcional, más trabajo)
+
+10. **Servidor MCP `estudio-local`**: expone como tools estructuradas
+    `diagnose`, `validate`, `status`, `qa` y `ocr` de `estudio_local.py`.
+    - Solo lectura: no arranca ni detiene modelos, no renderiza.
+    - Ventaja: Qwen llama a la tool sin pasar por `shell` y sin confirmaciones.
+    - Requiere código, tests, sumar el servidor a los dos `opencode.jsonc` y
+      documentar sus tools. Añadir solo si tras la Fase 1 se nota que Qwen
+      tropieza con el formato de la CLI.
+11. No se recomiendan plugins npm nuevos: requieren permiso, añaden
+    dependencias y mantenimiento; con MCP y skills es suficiente.
+
+## Cómo retomar
+
+- Leer este archivo y `AGENTS.md`.
+- Las skills se cargan con la herramienta `skill` cuando la tarea coincide con
+  su descripción; los comandos aparecen como `/crear-voz` y
+  `/estado-proyecto`.
+- Si se pierde el contexto de la sesión, pedir: «lee `.opencode\PLAN_MEJORAS.md`
+  y seguimos en la fase pendiente».
