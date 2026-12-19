@@ -161,8 +161,44 @@ class SegmentedRenderTests(unittest.TestCase):
 
         trimmed = app._trim_edge_silence(audio, sample_rate=1000)
 
-        self.assertEqual(len(trimmed), 760)
-        self.assertTrue(np.all(trimmed[280:480] == 0))
+        head = int(1000 * app.TRIM_HEAD_PADDING_SECONDS)
+        tail = int(1000 * app.TRIM_TAIL_PADDING_SECONDS)
+        self.assertEqual(len(trimmed), head + 400 + 200 + tail)
+        self.assertTrue(np.all(trimmed[:head] == 0))
+        self.assertTrue(np.all(trimmed[head : head + 200] == 0.1))
+        self.assertTrue(np.all(trimmed[head + 200 : head + 400] == 0))
+        self.assertTrue(np.all(trimmed[head + 400 : head + 600] == 0.1))
+        self.assertTrue(np.all(trimmed[-tail:] == 0))
+
+    def test_trim_edge_silence_keeps_quiet_tails_and_adds_completion_margin(self):
+        np = __import__("numpy")
+        loud = np.full(100, 0.5, dtype=np.float32)
+        quiet_tail = np.full(120, 0.0008, dtype=np.float32)
+        audio = np.concatenate([
+            np.zeros(200, dtype=np.float32),
+            loud,
+            np.zeros(50, dtype=np.float32),
+            quiet_tail,
+            np.zeros(300, dtype=np.float32),
+        ])
+
+        trimmed = app._trim_edge_silence(audio, sample_rate=1000)
+
+        self.assertTrue(np.any(np.isclose(trimmed, 0.0008, atol=1e-6)))
+        quiet_positions = np.flatnonzero(np.isclose(trimmed, 0.0008, atol=1e-6))
+        self.assertEqual(len(quiet_positions), len(quiet_tail))
+        tail = int(1000 * app.TRIM_TAIL_PADDING_SECONDS)
+        self.assertTrue(np.all(trimmed[-tail:] == 0))
+
+        ends_with_speech = np.concatenate([
+            np.zeros(100, dtype=np.float32),
+            np.full(200, 0.25, dtype=np.float32),
+        ])
+        completed = app._trim_edge_silence(ends_with_speech, sample_rate=1000)
+        self.assertTrue(np.all(completed[-tail:] == 0))
+        self.assertIn(0.25, completed)
+        faded = app._fade_audio(completed, 1000)
+        self.assertEqual(float(faded[-1]), 0.0)
 
     def test_director_preview_and_auto_analysis_are_available(self):
         config = app.demo.config

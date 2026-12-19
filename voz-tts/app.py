@@ -682,28 +682,52 @@ def _fade_audio(audio: np.ndarray, sample_rate: int) -> np.ndarray:
     return audio
 
 
+TRIM_HEAD_PADDING_SECONDS = 0.06
+TRIM_TAIL_PADDING_SECONDS = 0.18
+TRIM_RELATIVE_THRESHOLD = 0.001  # -60 dB respecto al pico: conserva colas suaves
+TRIM_ABSOLUTE_THRESHOLD = 0.00015
+
+
 def _trim_edge_silence(audio: np.ndarray, sample_rate: int) -> np.ndarray:
-    """Recorta solo el silencio inicial/final del TTS y conserva las pausas internas."""
+    """Recorta solo el silencio inicial/final del TTS sin cortar voz ni pausas internas.
+
+    Usa un umbral conservador (-60 dB respecto al pico) y garantiza un margen de
+    silencio al inicio y, sobre todo, al final, para que las frases no suenen
+    cortadas aunque el modelo termine la onda justo al acabar de hablar.
+    """
     values = np.asarray(audio, dtype=np.float32).reshape(-1)
     if values.size == 0:
         return values
     peak = float(np.max(np.abs(values)))
     if peak <= 1e-6:
-        return values
+        return values.copy()
 
     frame_size = max(1, int(sample_rate * 0.01))
     frame_count = (values.size + frame_size - 1) // frame_size
     padded = np.pad(values, (0, frame_count * frame_size - values.size))
     frames = padded.reshape(frame_count, frame_size)
     rms = np.sqrt(np.mean(np.square(frames, dtype=np.float64), axis=1))
-    active_frames = np.flatnonzero(rms >= max(peak * 0.003, 0.0003))
+    threshold = max(peak * TRIM_RELATIVE_THRESHOLD, TRIM_ABSOLUTE_THRESHOLD)
+    active_frames = np.flatnonzero(rms >= threshold)
     if active_frames.size == 0:
-        return values
+        return values.copy()
 
-    padding = int(sample_rate * 0.08)
-    start = max(0, int(active_frames[0]) * frame_size - padding)
-    end = min(values.size, (int(active_frames[-1]) + 1) * frame_size + padding)
-    return values[start:end]
+    head_padding = int(sample_rate * TRIM_HEAD_PADDING_SECONDS)
+    tail_padding = int(sample_rate * TRIM_TAIL_PADDING_SECONDS)
+    first_start = int(active_frames[0]) * frame_size
+    last_end = min(values.size, (int(active_frames[-1]) + 1) * frame_size)
+    start = max(0, first_start - head_padding)
+    end = min(values.size, last_end + tail_padding)
+    trimmed = values[start:end]
+    missing_head = max(0, head_padding - (first_start - start))
+    missing_tail = max(0, tail_padding - (end - last_end))
+    if missing_head or missing_tail:
+        trimmed = np.concatenate([
+            np.zeros(missing_head, dtype=np.float32),
+            trimmed,
+            np.zeros(missing_tail, dtype=np.float32),
+        ])
+    return trimmed
 
 
 def _render_narration_segments(
