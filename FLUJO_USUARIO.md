@@ -233,6 +233,20 @@ silencios y volumen), agrega `--deep`:
 python .\estudio_local.py qa "F:\ruta\render_final.mp4" --width 1920 --height 1080 --fps 30 --deep
 ```
 
+Para revisar además, de forma automática, solo los tramos sospechosos (no el
+vídeo completo) con `video_detail` de `video-vision` o, si no está disponible,
+con FFmpeg, y guardar el informe y las hojas de contacto:
+
+```powershell
+python .\estudio_local.py qa "F:\ruta\render_final.mp4" --width 1920 --height 1080 --fps 30 --deep --revision-visual
+python .\estudio_local.py revision-visual "F:\ruta\borrador.mp4" --salida "F:\ruta\revision_visual.json"
+```
+
+Cada consulta a `video_detail` respeta el máximo de 5 minutos; los tramos se
+fusionan, recortan y dividen. `estudio-manga\pipeline\render.py` ya lanza este
+QA profundo y la revisión visual automática tras cada render, con informe
+`<slug>_render_report.json` y `<slug>_revision_visual.json`.
+
 Conserva estos archivos:
 
 - fuente original;

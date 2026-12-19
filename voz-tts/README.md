@@ -240,3 +240,34 @@ Para crear un ZIP de distribución local sin modelos, voces personales, preferen
 ```powershell
 .\crear_paquete.ps1
 ```
+
+El ZIP se guarda en `cache_dir` (por defecto `%LOCALAPPDATA%/voz-tts/cache`, o la ruta configurada en `config.local.json`) y contiene:
+
+- `voz-tts\`: código, lanzadores, `batch_tts.py`, motores, estilos, almacén de voces, pruebas y recursos;
+- `compartido\`: módulos necesarios para la guarda de arranque;
+- `guard_model.ps1` y `estudio_local.py`: bloqueo local que impide cargar Chatterbox mientras Qwen u otro modelo esté activo.
+
+No incluye `config.local.json`, modelos, voces personales, `preferencias.json`, salidas ni registros.
+
+### Instalar en otro equipo
+
+1. Copia el ZIP al equipo destino y extráelo conservando la estructura, por ejemplo en `C:\VozLocal\` (debe quedar `C:\VozLocal\voz-tts\`, `C:\VozLocal\compartido\`, `C:\VozLocal\guard_model.ps1` y `C:\VozLocal\estudio_local.py`).
+2. Copia la carpeta de modelos de Chatterbox desde el equipo original a `%LOCALAPPDATA%\voz-tts\models` o indica otra ruta en `voz-tts\config.local.json` (`model_dir`) o con `VOZ_MODEL_DIR`. En este equipo de origen, `config.local.json` usa `C:\llm\models\chatterbox`. Los modelos no se descargan solos.
+3. Instala Python 3.11 y ejecuta una vez `C:\VozLocal\voz-tts\instalar.ps1` (crea el entorno virtual e instala `requirements.txt`; en un equipo sin GPU usa las líneas CPU indicadas en `requirements.txt`). Si ya copiaste el entorno virtual y las rutas coinciden, comprueba con `.\instalar.ps1 -NoDependencies`.
+4. Verifica las dependencias y ejecuta las pruebas locales:
+   ```powershell
+   cd C:\VozLocal\voz-tts
+   & .\.venv\Scripts\python.exe -B .\prueba_minima.py
+   & .\.venv\Scripts\python.exe -B -m unittest -v test_voz_config.py test_batch_tts.py test_narration.py test_render_pipeline.py
+   ```
+5. Inicia con `.\GeneradorDeVoz.bat` o `.\iniciar_voz.ps1`. Para detenerlo: `.\iniciar_voz.ps1 -Stop`.
+6. El acceso directo opcional se crea con `.\CrearAccesoDirecto.ps1` (apunta a `GeneradorDeVoz.bat`) y el ejecutable con `.\compile_exe.ps1` si tienes el compilador de .NET Framework.
+
+La guarda de seguridad se mantiene en el equipo destino: `guard_model.ps1` llama a `estudio_local.py guard tts` antes de arrancar la interfaz y bloquea el inicio si Qwen u otro consumidor tiene la GPU reservada. El flujo sigue siendo local: no se usan Edge TTS, voces en la nube ni URLs externas de audio. Detalles de configuración y pruebas en las secciones anteriores.
+
+Pruebas offline recomendadas tras un cambio:
+
+```powershell
+cd "F:\IA en local\voz-tts"
+& $py -B -m unittest -v test_narration.py test_render_pipeline.py test_voz_config.py test_batch_tts.py
+```

@@ -152,9 +152,12 @@ def modo_lineas(cfg, d, guion, forzar_reconvertir=False):
         chunks.append(frames)
         cursor = fin + pausa
         chunks.append(silencio(pausa))
-        tl.append({"id": ln["id"], "texto": ln["texto"], "paneles": ln["paneles"],
-                   "inicio": round(inicio, 3), "fin": round(fin, 3),
-                   "dur": round(dur, 3)})
+        item = {"id": ln["id"], "texto": ln["texto"], "paneles": ln["paneles"],
+                "inicio": round(inicio, 3), "fin": round(fin, 3),
+                "dur": round(dur, 3)}
+        if ln.get("rotulo"):
+            item["rotulo"] = ln["rotulo"]
+        tl.append(item)
 
     total = cursor + cierre
     wav_out = os.path.join(d["voice"], "narracion.wav")
@@ -267,12 +270,15 @@ def modo_narracion(cfg, d, guion):
                     "revisa la transcripción o usa WAVs individuales."
                 )
             previous_end = end
-            lines.append({
+            item = {
                 "id": line["id"], "texto": line["texto"], "paneles": line["paneles"],
                 "inicio": round(titulo + start, 3),
                 "fin": round(titulo + end, 3),
                 "dur": round(end - start, 3),
-            })
+            }
+            if line.get("rotulo"):
+                item["rotulo"] = line["rotulo"]
+            lines.append(item)
 
         total = titulo + dur_audio + cierre
         wav_out = os.path.join(d["voice"], "narracion.wav")

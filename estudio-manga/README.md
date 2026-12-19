@@ -82,6 +82,75 @@ se escribe un informe `_render_report.json`; cualquier discrepancia de QA
 termine con error. `--burn` intenta incrustar subtítulos si FFmpeg incluye
 libass; los archivos `.srt` y `.ass` se generan siempre.
 
+## Guion, paneles y rótulos
+
+Cada línea de `guion.json` admite `texto`, `paneles` (de 1 a 4 IDs), `pausa`
+(0,2–0,8 s) y, opcionalmente, `rotulo` o `caption` con el nombre del personaje
+(hasta 64 caracteres). El rótulo se dibuja con Pillow sobre el panel con fondo
+oscuro semitransparente, texto amarillo `#FFD93D` por defecto y borde; también
+acepta un objeto `{"texto": "Heo Seol-Jin", "color": "#FFD93D", "posicion":
+"inferior_izquierda", "tamano": 0.055}`. Las posiciones válidas son
+`inferior_izquierda`, `inferior_derecha`, `superior_izquierda` y
+`superior_derecha`. Los guiones generados por lotes pueden incluir `rotulo` y
+`fusionar_guion.py` lo conserva; `audio.py` lo copia a `timeline.json`.
+
+## SFX y música locales
+
+`proyecto.json` admite las claves opcionales `sfx` y `musica`:
+
+```json
+{
+  "sfx": [
+    { "en": 1.25, "archivo": "whoosh.wav", "volumen": 0.25 },
+    { "frame": 90, "archivo": "impact.wav" }
+  ],
+  "musica": {
+    "situacion": "suspense",
+    "volumen": 0.12,
+    "entrada": 0.5,
+    "salida": 0.75,
+    "bucle": true
+  }
+}
+```
+
+- `sfx`: lista de efectos con `en` (segundos) o `frame`, `archivo` y `volumen`
+  opcional (0–1). Si el nombre es simple se busca en `sfx-locales\wav\`; también
+  vale una ruta relativa al proyecto o absoluta. Sin `volumen` se usa el
+  `volumen_sugerido` de `sfx-locales\catalogo.json`. Cada efecto se mezcla con
+  retardo exacto; los que no existan o caigan tras el final se omiten con aviso.
+- `musica`: objeto con `archivo` o `situacion` (elegida del catálogo local
+  `musica-fondo\catalogo.json`), `volumen` 0–1 o `volumen_db` en dB, `entrada`,
+  `salida` y `bucle`. Se aplica ducking con `sidechaincompress` usando la
+  narración como señal de control y fundidos de entrada/salida.
+- Compatibilidad: `"musica": "musica/bgm.mp3"` con `"musica_db": -22` sigue
+  funcionando como antes (ruta relativa al proyecto, sin fundidos).
+- El resultado se mezcla con `amix` en un único pase de FFmpeg; no se descarga
+  audio ni se usan URLs externas.
+
+## QA profundo y revisión visual automática
+
+`render.py` ejecuta tras el render un QA profundo (`blackdetect`, `freezedetect`,
+`silencedetect`, `ebur128`) y después una revisión visual automática de solo los
+tramos sospechosos: pantallas negras, congelamientos, silencios, volumen
+anómalo y cortes muy juntos o en ráfaga. No analiza el vídeo completo.
+
+- Se guarda `<slug>_revision_visual.json` junto al vídeo final y carpetas
+  `<slug>_revision_visual/T01/` con fotogramas fechados y `hoja_contacto.jpg`.
+- Cada tramo se consulta con `video_detail` del MCP local `video-vision` (máximo
+  5 minutos por llamada; los tramos se fusionan, recortan y dividen si hace
+  falta). Si `video-vision` no está disponible, se extraen fotogramas con
+  FFmpeg y se indica `origen: "ffmpeg"` en el informe.
+- La revisión no invalida el render objetivo: si no hay intervalos sospechosos
+  el estado es `sin_intervalos_sospechosos`; si falla la revisión se avisa sin
+  ocultar los hallazgos del QA.
+- También se puede lanzar a mano:
+  ```powershell
+  python .\estudio_local.py revision-visual "F:\ruta\borrador.mp4" --salida "F:\ruta\revision.json"
+  python .\estudio_local.py qa "F:\ruta\borrador.mp4" --width 1920 --height 1080 --fps 30 --deep --revision-visual
+  ```
+  Usa `--sin-mcp` para forzar la extracción directa con FFmpeg.
+
 ## Pruebas
 
 Dependencia Python directa:

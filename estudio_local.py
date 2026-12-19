@@ -22,6 +22,7 @@ from compartido.qa import (
     check_project,
     check_video,
 )
+from compartido.revision_visual import revisar_visual
 from compartido.workflow import (
     MANIFEST_NAME,
     add_artifact,
@@ -165,8 +166,45 @@ def command_qa(args: argparse.Namespace) -> int:
         print("FALLOS:")
         for finding in findings:
             print(f"  - {finding}")
+        if getattr(args, "revision_visual", False):
+            informe = revisar_visual(
+                args.video,
+                salida=getattr(args, "revision_salida", None),
+                quality=metadata.get("quality"),
+                metadata=metadata,
+                usar_mcp=not getattr(args, "sin_mcp", False),
+            )
+            print(f"REVISIÓN VISUAL: {informe['estado']} -> {informe['informe']}")
         return 1
     print("RESULTADO: aprobado")
+    if getattr(args, "revision_visual", False):
+        informe = revisar_visual(
+            args.video,
+            salida=getattr(args, "revision_salida", None),
+            quality=metadata.get("quality"),
+            metadata=metadata,
+            usar_mcp=not getattr(args, "sin_mcp", False),
+        )
+        print(f"REVISIÓN VISUAL: {informe['estado']} -> {informe['informe']}")
+    return 0
+
+
+def command_revision_visual(args: argparse.Namespace) -> int:
+    informe = revisar_visual(
+        args.video,
+        salida=args.salida,
+        usar_mcp=not args.sin_mcp,
+        detectar_cortes=not args.sin_cortes,
+        maxima_tramos=args.max_tramos,
+    )
+    print(json.dumps({
+        key: value for key, value in informe.items()
+        if key not in {"tramos"}
+    }, ensure_ascii=False, indent=2))
+    for tramo in informe["tramos"]:
+        print(f"  - {tramo['id']} {tramo['start']:.2f}-{tramo['end']:.2f}s "
+              f"{', '.join(tramo['motivos'])} ({tramo['origen']}, "
+              f"{tramo['fotogramas']} fotogramas)")
     return 0
 
 
@@ -334,8 +372,24 @@ def build_parser() -> argparse.ArgumentParser:
     qa.add_argument("--height", type=int, default=1080)
     qa.add_argument("--fps", type=float, default=30)
     qa.add_argument("--no-audio", action="store_true")
+    qa.add_argument("--revision-visual", action="store_true",
+                    help="Revisa con video_detail/FFmpeg solo los tramos sospechosos")
+    qa.add_argument("--revision-salida", default=None,
+                    help="Ruta del informe JSON de revisión visual")
+    qa.add_argument("--sin-mcp", action="store_true",
+                    help="No invocar video-vision; extraer fotogramas con FFmpeg")
     _add_quality_args(qa)
     qa.set_defaults(func=command_qa)
+    visual = sub.add_parser(
+        "revision-visual",
+        help="Revisa solo tramos sospechosos de un MP4 y guarda informe JSON",
+    )
+    visual.add_argument("video")
+    visual.add_argument("--salida", default=None)
+    visual.add_argument("--sin-mcp", action="store_true")
+    visual.add_argument("--sin-cortes", action="store_true")
+    visual.add_argument("--max-tramos", type=int, default=12)
+    visual.set_defaults(func=command_revision_visual)
     project_qa = sub.add_parser("qa-project", help="Validar artefactos registrados de un proyecto")
     project_qa.add_argument("path", help="Manifiesto o carpeta del proyecto")
     project_qa.add_argument("--width", type=int, default=1920)

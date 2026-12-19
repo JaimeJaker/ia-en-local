@@ -17,6 +17,22 @@ class VoiceConfigTests(unittest.TestCase):
         self.assertIn("Test-Path -LiteralPath $AppPath", launcher)
         self.assertIn("& $PythonExe -u -B $AppPath", launcher)
 
+    def test_package_script_includes_complete_files_and_excludes_local_data(self) -> None:
+        script = Path(__file__).with_name("crear_paquete.ps1").read_text(encoding="utf-8-sig")
+        for required in (
+            "batch_tts.py", "tts_engine.py", "ui_styles.py", "voice_store.py",
+            "test_batch_tts.py", "test_voz_config.py", "compile_exe.ps1",
+            "CrearAccesoDirecto.ps1", "crear_icono.py",
+            "guard_model.ps1", "estudio_local.py",
+        ):
+            self.assertIn(f"'{required}'", script)
+        self.assertNotIn("'config.local.json'", script)
+        self.assertNotIn("'preferencias.json'", script)
+        self.assertNotIn("'voces'", script)
+        self.assertNotIn("'salidas'", script)
+        self.assertIn("compartido", script)
+        self.assertIn("Compress-Archive", script)
+
     def test_local_config_and_environment_overrides_are_resolved(self) -> None:
         with tempfile.TemporaryDirectory() as temporary:
             root = Path(temporary)

@@ -17,21 +17,39 @@ import hashlib
 import json
 import math
 import os
+import re
 import subprocess
 import sys
+from pathlib import Path
 
 sys.path.insert(0, os.path.join(
     os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "herramientas"))
 
 from comun import cargar_json, cargar_proyecto, correr_ffmpeg, dirs, ffmpeg, slug
 
+try:
+    from PIL import Image, ImageDraw, ImageFont
+except ImportError:  # pragma: no cover - Pillow es requisito del pipeline
+    Image = ImageDraw = ImageFont = None
+
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.dirname(
     os.path.abspath(__file__)))))
 from compartido.qa import check_video
+from compartido.revision_visual import revisar_visual
 from compartido.workflow import make_render_report, validate_timeline
 
 PRESETS = [(100, 0), (-100, 0), (0, 80), (0, -80), (60, 45), (-60, -45)]
 _FILE_FINGERPRINTS = {}
+REPO_ROOT = Path(__file__).resolve().parents[2]
+SFX_DIR = REPO_ROOT / "sfx-locales" / "wav"
+SFX_CATALOGO = REPO_ROOT / "sfx-locales" / "catalogo.json"
+MUSICA_DIR = REPO_ROOT / "musica-fondo" / "pistas"
+MUSICA_CATALOGO = REPO_ROOT / "musica-fondo" / "catalogo.json"
+ROTULO_COLOR = "#FFD93D"
+ROTULO_POSICIONES = (
+    "inferior_izquierda", "inferior_derecha",
+    "superior_izquierda", "superior_derecha",
+)
 
 
 def _file_fingerprint(path):
@@ -45,6 +63,284 @@ def _file_fingerprint(path):
         _FILE_FINGERPRINTS[key] = digest.hexdigest()
     return {"path": key[0], "size": stat.st_size, "mtime_ns": stat.st_mtime_ns,
             "sha256": _FILE_FINGERPRINTS[key]}
+
+
+def normalizar_rotulo(valor):
+    """Normaliza un rótulo de personaje para superponerlo sobre el panel."""
+    if not valor:
+        return None
+    datos = {"texto": valor} if isinstance(valor, str) else valor
+    if not isinstance(datos, dict):
+        return None
+    texto = datos.get("texto") or datos.get("text") or datos.get("caption")
+    if not isinstance(texto, str):
+        return None
+    texto = " ".join(texto.split())
+    if not texto:
+        return None
+    color = str(datos.get("color") or ROTULO_COLOR).strip()
+    if not re.fullmatch(r"#[0-9A-Fa-f]{6}", color):
+        color = ROTULO_COLOR
+    posicion = str(datos.get("posicion") or "inferior_izquierda").strip().lower()
+    if posicion not in ROTULO_POSICIONES:
+        posicion = "inferior_izquierda"
+    try:
+        tamano = float(datos.get("tamano", 0.055))
+    except (TypeError, ValueError):
+        tamano = 0.055
+    if not math.isfinite(tamano) or not 0.02 <= tamano <= 0.14:
+        tamano = 0.055
+    return {"texto": texto[:64], "color": color, "posicion": posicion,
+            "tamano": round(tamano, 4)}
+
+
+def _fuente_rotulo(px):
+    for nombre in ("C:/Windows/Fonts/arialbd.ttf", "C:/Windows/Fonts/arial.ttf"):
+        if os.path.exists(nombre):
+            return ImageFont.truetype(nombre, px)
+    return ImageFont.load_default()
+
+
+def crear_overlay_rotulo(rotulo, W, H, carpeta):
+    """Dibuja el rótulo en un PNG RGBA transparente y devuelve su ruta."""
+    if Image is None:
+        raise SystemExit("Pillow es necesario para dibujar rótulos en el render.")
+    os.makedirs(carpeta, exist_ok=True)
+    clave = hashlib.sha1(json.dumps(
+        {"rotulo": rotulo, "W": W, "H": H}, sort_keys=True, ensure_ascii=False,
+    ).encode("utf-8")).hexdigest()[:16]
+    ruta = os.path.join(carpeta, f"rotulo_{clave}.png")
+    if os.path.exists(ruta):
+        return ruta
+    px = max(12, round(H * float(rotulo.get("tamano", 0.055))))
+    fuente = _fuente_rotulo(px)
+    imagen = Image.new("RGBA", (W, H), (0, 0, 0, 0))
+    dibujo = ImageDraw.Draw(imagen)
+    pad_x, pad_y = max(8, px // 2), max(4, px // 4)
+    caja = dibujo.textbbox((0, 0), rotulo["texto"], font=fuente,
+                           stroke_width=max(1, px // 18))
+    ancho = caja[2] - caja[0] + 2 * pad_x
+    alto = caja[3] - caja[1] + 2 * pad_y
+    margen = max(8, round(W * 0.032))
+    posicion = rotulo.get("posicion", "inferior_izquierda")
+    x = margen if posicion.endswith("izquierda") else W - margen - ancho
+    y = margen if posicion.startswith("superior") else H - margen - alto
+    x, y = max(0, x), max(0, y)
+    radio = max(4, px // 4)
+    dibujo.rounded_rectangle((x, y, x + ancho, y + alto), radius=radio,
+                             fill=(8, 8, 16, 185))
+    color = tuple(int(rotulo["color"][i:i + 2], 16) for i in (1, 3, 5))
+    dibujo.text((x + pad_x - caja[0], y + pad_y - caja[1]), rotulo["texto"],
+                font=fuente, fill=color + (255,), stroke_width=max(1, px // 18),
+                stroke_fill=(0, 0, 0, 220))
+    imagen.save(ruta)
+    return ruta
+
+
+def _catalogo_por_archivo(ruta, clave):
+    try:
+        with open(ruta, encoding="utf-8") as handle:
+            datos = json.load(handle)
+    except (OSError, ValueError):
+        return {}
+    lista = datos.get(clave) if isinstance(datos, dict) else None
+    if not isinstance(lista, list):
+        return {}
+    salida = {}
+    for item in lista:
+        if isinstance(item, dict) and isinstance(item.get("archivo"), str):
+            salida[item["archivo"]] = item
+    return salida
+
+
+def _resolver_recurso_local(nombre, raiz, biblioteca):
+    """Busca un recurso junto al proyecto o en una biblioteca local (solo nombre)."""
+    if not isinstance(nombre, str) or not nombre.strip():
+        return None
+    limpio = nombre.strip()
+    ruta = Path(limpio).expanduser()
+    if ruta.is_absolute():
+        return str(ruta.resolve()) if ruta.is_file() else None
+    candidato = (Path(raiz) / ruta).resolve()
+    if candidato.is_file():
+        return str(candidato)
+    if ruta.name == limpio and "/" not in limpio and "\\" not in limpio:
+        base = Path(biblioteca).resolve()
+        candidato = (base / limpio).resolve()
+        try:
+            candidato.relative_to(base)
+        except ValueError:
+            return None
+        if candidato.is_file():
+            return str(candidato)
+    return None
+
+
+def _volumen_0_1(valor, etiqueta):
+    if (isinstance(valor, bool) or not isinstance(valor, (int, float))
+            or not math.isfinite(float(valor)) or not 0.0 <= float(valor) <= 1.0):
+        raise SystemExit(f"{etiqueta} debe estar entre 0 y 1.")
+    return float(valor)
+
+
+def preparar_sfx(cfg, total, fps):
+    """Normaliza `sfx` de proyecto.json a cues con archivo, inicio y volumen."""
+    valor = cfg.get("sfx")
+    if valor is None:
+        return []
+    if not isinstance(valor, list):
+        raise SystemExit("'sfx' debe ser una lista de objetos.")
+    catalogo = _catalogo_por_archivo(SFX_CATALOGO, "efectos")
+    cues = []
+    for index, item in enumerate(valor, start=1):
+        etiqueta = f"sfx {index}"
+        if not isinstance(item, dict):
+            raise SystemExit(f"{etiqueta}: debe ser un objeto.")
+        archivo = item.get("archivo")
+        if not isinstance(archivo, str) or not archivo.strip():
+            raise SystemExit(f"{etiqueta}: falta 'archivo'.")
+        if "frame" in item:
+            frame = item["frame"]
+            if (isinstance(frame, bool) or not isinstance(frame, (int, float))
+                    or not math.isfinite(float(frame)) or float(frame) < 0):
+                raise SystemExit(f"{etiqueta}: 'frame' debe ser no negativo.")
+            inicio = float(frame) / max(1, int(fps))
+        else:
+            inicio = item.get("en", 0.0)
+            if (isinstance(inicio, bool) or not isinstance(inicio, (int, float))
+                    or not math.isfinite(float(inicio)) or float(inicio) < 0):
+                raise SystemExit(f"{etiqueta}: 'en' debe ser no negativo.")
+            inicio = float(inicio)
+        ruta = _resolver_recurso_local(archivo, cfg["_raiz"], SFX_DIR)
+        if ruta is None:
+            print(f"AVISO: {etiqueta}: no existe '{archivo}' en la biblioteca local; se omite.")
+            continue
+        if inicio >= float(total):
+            print(f"AVISO: {etiqueta}: empieza en {inicio:.2f}s, tras el final; se omite.")
+            continue
+        volumen = item.get("volumen")
+        if volumen is None:
+            volumen = catalogo.get(Path(ruta).name, {}).get("volumen_sugerido", 0.25)
+        volumen = _volumen_0_1(volumen, f"{etiqueta}: 'volumen'")
+        cues.append({"inicio": round(inicio, 3), "archivo": ruta,
+                     "volumen": round(volumen, 3)})
+    cues.sort(key=lambda cue: (cue["inicio"], cue["archivo"]))
+    return cues
+
+
+def preparar_musica(cfg, total):
+    """Acepta la cadena histórica `musica`/`musica_db` o un objeto de catálogo."""
+    valor = cfg.get("musica")
+    if valor is None or (isinstance(valor, str) and not valor.strip()):
+        return None
+    if isinstance(valor, str):
+        ruta = _resolver_recurso_local(valor, cfg["_raiz"], MUSICA_DIR)
+        if ruta is None:
+            print(f"AVISO: no existe la música configurada: {valor}")
+            return None
+        try:
+            db = float(cfg.get("musica_db", -22))
+        except (TypeError, ValueError):
+            db = -22.0
+        if not math.isfinite(db):
+            db = -22.0
+        db = max(-60.0, min(0.0, db))
+        return {"archivo": ruta, "usar_db": True, "volumen_db": round(db, 1),
+                "entrada": 0.0, "salida": 0.0, "bucle": True}
+    if not isinstance(valor, dict):
+        raise SystemExit("'musica' debe ser una ruta o un objeto JSON.")
+    catalogo = _catalogo_por_archivo(MUSICA_CATALOGO, "pistas")
+    archivo = valor.get("archivo")
+    if not isinstance(archivo, str) or not archivo.strip():
+        situacion = valor.get("situacion")
+        if not isinstance(situacion, str) or not situacion.strip():
+            raise SystemExit("'musica' requiere 'archivo' o 'situacion'.")
+        clave = situacion.strip().lower()
+        elegido = next(
+            (entrada for entrada in catalogo.values()
+             if clave in [str(s).lower() for s in entrada.get("situaciones", [])]),
+            None,
+        )
+        if elegido is None:
+            print(f"AVISO: no hay música para la situación '{situacion}' en el catálogo local.")
+            return None
+        archivo = elegido["archivo"]
+    ruta = _resolver_recurso_local(archivo, cfg["_raiz"], MUSICA_DIR)
+    if ruta is None:
+        print(f"AVISO: no existe la música '{archivo}' en la biblioteca local; se omite.")
+        return None
+    entrada = catalogo.get(Path(ruta).name, {})
+    resultado = {"archivo": ruta, "usar_db": False, "entrada": 0.0, "salida": 0.0,
+                 "bucle": True}
+    if "volumen_db" in valor:
+        try:
+            db = float(valor["volumen_db"])
+        except (TypeError, ValueError):
+            db = -22.0
+        db = max(-60.0, min(0.0, db if math.isfinite(db) else -22.0))
+        resultado["usar_db"] = True
+        resultado["volumen_db"] = round(db, 1)
+    else:
+        volumen = valor.get("volumen")
+        if volumen is None:
+            volumen = entrada.get("volumen_con_voz", 0.12)
+        resultado["volumen"] = round(_volumen_0_1(volumen, "musica: 'volumen'"), 3)
+    for campo in ("entrada", "salida"):
+        numero = valor.get(campo, 0.5 if campo == "entrada" else 0.75)
+        if (isinstance(numero, bool) or not isinstance(numero, (int, float))
+                or not math.isfinite(float(numero)) or float(numero) < 0):
+            raise SystemExit(f"musica: '{campo}' debe ser un número no negativo.")
+        resultado[campo] = round(min(float(numero), float(total)), 3)
+    bucle = valor.get("bucle", True)
+    if not isinstance(bucle, bool):
+        raise SystemExit("musica: 'bucle' debe ser true o false.")
+    resultado["bucle"] = bucle
+    return resultado
+
+
+def construir_grafo_audio(musica, sfx, total):
+    """Devuelve (cadenas, entradas_extra, mezclas) para narrar con música/SFX."""
+    if not musica and not sfx:
+        return [], [], []
+    cadenas, entradas, mezclas = [], [], []
+    if musica:
+        if musica.get("bucle", True):
+            entradas.extend(["-stream_loop", "-1"])
+        entradas.extend(["-i", musica["archivo"]])
+        cadenas.append("[1:a]asplit=2[narr_mix][narr_sc]")
+        mezclas.append("[narr_mix]")
+        base = "[2:a]"
+        volumen = (f"volume={musica['volumen_db']:.1f}dB" if musica.get("usar_db")
+                   else f"volume={musica['volumen']:.3f}")
+        filtros = [volumen]
+        if musica.get("entrada", 0) > 0:
+            filtros.append(f"afade=t=in:st=0:d={min(musica['entrada'], total):.3f}")
+        if musica.get("salida", 0) > 0:
+            salida = min(musica["salida"], total)
+            inicio_salida = max(0.0, total - salida)
+            filtros.append(
+                f"afade=t=out:st={inicio_salida:.3f}:d={min(salida, max(0.01, total - inicio_salida)):.3f}"
+            )
+        cadenas.append(f"{base}{','.join(filtros)}[bg]")
+        cadenas.append(
+            "[bg][narr_sc]sidechaincompress="
+            "threshold=0.03:ratio=8:attack=30:release=500[duck]"
+        )
+        mezclas.append("[duck]")
+        indice = 3
+    else:
+        mezclas.append("[1:a]")
+        indice = 2
+    for numero, cue in enumerate(sfx):
+        entradas.extend(["-i", cue["archivo"]])
+        retardo = int(round(cue["inicio"] * 1000))
+        cadenas.append(
+            f"[{indice}:a]volume={cue['volumen']:.3f},"
+            f"adelay=delays={retardo}:all=1[s{numero}]"
+        )
+        mezclas.append(f"[s{numero}]")
+        indice += 1
+    return cadenas, entradas, mezclas
 
 
 def _render_signature(shot, idx, src, fg_src, meta, W, H, fg_ancho, fps, cfg):
@@ -112,9 +408,10 @@ def build_shots(timeline, meta):
         if (not math.isfinite(start) or not math.isfinite(end)
                 or start < previous_end or end <= start or end > total - cierre):
             raise SystemExit(f"La línea {ln.get('id', i + 1)} tiene tiempos inválidos.")
-        if (not isinstance(ids, list) or not 1 <= len(ids) <= 2
+        if (not isinstance(ids, list) or not 1 <= len(ids) <= 4
                 or any(not isinstance(pid, str) or not pid for pid in ids)):
-            raise SystemExit(f"La línea {ln.get('id', i + 1)} debe referenciar 1 o 2 paneles.")
+            raise SystemExit(f"La línea {ln.get('id', i + 1)} debe referenciar entre 1 y 4 paneles.")
+        rotulo = normalizar_rotulo(ln.get("rotulo"))
         n = len(ids)
         span = end - start
         for k, pid in enumerate(ids):
@@ -135,7 +432,10 @@ def build_shots(timeline, meta):
                         )
                 else:
                     e = total - cierre
-            shots.append({"panel": pid, "start": round(s, 3), "end": round(e, 3)})
+            shot = {"panel": pid, "start": round(s, 3), "end": round(e, 3)}
+            if rotulo:
+                shot["rotulo"] = rotulo
+            shots.append(shot)
         previous_end = end
     if cierre > 0:
         shots.append({"panel": "_cierre", "start": total - cierre, "end": total})
@@ -148,6 +448,10 @@ def render_shot(shot, idx, d, meta, W, H, fg_ancho, fps, cfg):
     ax, ay, zoom = kb_params(pid, idx, meta, H)
     src = os.path.join(d["bg"], pid + ".png")
     fg_src = src if pid.startswith("_") else os.path.join(d["fg"], pid + ".png")
+    overlay = None
+    if shot.get("rotulo"):
+        overlay = crear_overlay_rotulo(
+            shot["rotulo"], W, H, os.path.join(d["build"], "overlays"))
     out = os.path.join(d["shots"], f"shot_{idx:03d}.mp4")
     signature = _render_signature(shot, idx, src, fg_src, meta, W, H, fg_ancho, fps, cfg)
     cache_file = out + ".cache.json"
@@ -168,14 +472,19 @@ def render_shot(shot, idx, d, meta, W, H, fg_ancho, fps, cfg):
     ex = f"{x0}+{ax}*(2*t/{t:.3f}-1)"
     ey = f"{y0}+{ay}*(2*t/{t:.3f}-1)"
     fg_w = int(round(2 * fg_ancho * zoom))
+    salida_crop = "[v]" if overlay is None else "[v0]"
     graph = (
         f"[0:v]scale={W2}:{H2}[b];"
         f"[1:v]scale={fg_w}:-2[f];"
         f"[b][f]overlay=(W-w)/2:(H-h)/2:format=auto[c];"
-        f"[c]crop={W}:{H}:x='{ex}':y='{ey}'[v]"
+        f"[c]crop={W}:{H}:x='{ex}':y='{ey}'{salida_crop}"
     )
-    correr_ffmpeg(["-loop", "1", "-t", f"{t:.3f}", "-i", src,
-                   "-loop", "1", "-t", f"{t:.3f}", "-i", fg_src,
+    entradas = ["-loop", "1", "-t", f"{t:.3f}", "-i", src,
+                "-loop", "1", "-t", f"{t:.3f}", "-i", fg_src]
+    if overlay is not None:
+        graph += ";[v0][2:v]overlay=0:0:format=auto[v]"
+        entradas += ["-i", overlay]
+    correr_ffmpeg(entradas + [
                    "-filter_complex", graph, "-map", "[v]",
                    "-r", str(fps), "-c:v", "libx264", "-crf", str(cfg["crf"]),
                    "-preset", str(cfg["preset"]), "-pix_fmt", "yuv420p",
@@ -289,35 +598,22 @@ def main():
     if not os.path.exists(wav):
         raise SystemExit(f"Falta {wav}. Ejecuta audio.py primero.")
     final = os.path.join(d["final"], nombre + ".mp4")
-    musica = str(cfg.get("musica") or "").strip()
-    if musica:
-        ruta_musica = musica
-        if not os.path.isabs(ruta_musica):
-            ruta_musica = os.path.join(cfg["_raiz"], ruta_musica)
-        if os.path.isfile(ruta_musica):
-            try:
-                musica_db = float(cfg.get("musica_db", -22))
-            except (TypeError, ValueError):
-                musica_db = -22
-            musica_db = max(-60.0, min(0.0, musica_db))
-            filter_complex = (
-                f"[2:a]volume={musica_db:.1f}dB[bg];"
-                "[bg][1:a]sidechaincompress="
-                "threshold=0.03:ratio=8:attack=30:release=500[music_duck];"
-                "[1:a][music_duck]amix=inputs=2:duration=shortest:"
-                "dropout_transition=2:normalize=0[a]"
-            )
-            correr_ffmpeg([
-                "-i", mudo, "-i", wav, "-stream_loop", "-1", "-i", ruta_musica,
-                "-filter_complex", filter_complex, "-map", "0:v:0", "-map", "[a]",
-                "-c:v", "copy", "-c:a", "aac", "-b:a", "192k",
-                "-shortest", "-movflags", "+faststart", final,
-            ], "mux con música y ducking")
-        else:
-            print(f"AVISO: no existe la música configurada: {ruta_musica}")
-            correr_ffmpeg(["-i", mudo, "-i", wav, "-c:v", "copy", "-c:a", "aac",
-                           "-b:a", "192k", "-shortest", "-movflags", "+faststart",
-                           final], "mux")
+    total = float(timeline["total"])
+    musica = preparar_musica(cfg, total)
+    sfx = preparar_sfx(cfg, total, fps)
+    cadenas, entradas_extra, mezclas = construir_grafo_audio(musica, sfx, total)
+    if cadenas:
+        filter_complex = ";".join(cadenas + [
+            "".join(mezclas)
+            + f"amix=inputs={len(mezclas)}:duration=first:"
+              "dropout_transition=0:normalize=0[a]"
+        ])
+        correr_ffmpeg([
+            "-i", mudo, "-i", wav, *entradas_extra,
+            "-filter_complex", filter_complex, "-map", "0:v:0", "-map", "[a]",
+            "-c:v", "copy", "-c:a", "aac", "-b:a", "192k",
+            "-shortest", "-movflags", "+faststart", final,
+        ], "mux con música/SFX locales y ducking")
     else:
         correr_ffmpeg(["-i", mudo, "-i", wav, "-c:v", "copy", "-c:a", "aac",
                        "-b:a", "192k", "-shortest", "-movflags", "+faststart",
@@ -347,6 +643,7 @@ def main():
         require_audio=True,
         expected_duration=float(timeline["total"]),
         duration_tolerance=1 / max(1, fps),
+        deep=True,
     )
     report = make_render_report(
         delivery,
@@ -357,10 +654,24 @@ def main():
         has_audio=metadata["has_audio"],
         findings=findings,
     )
+    informe_visual = None
+    try:
+        informe_visual = revisar_visual(
+            delivery,
+            quality=metadata.get("quality"),
+            metadata=metadata,
+            salida=os.path.join(d["final"], nombre + "_revision_visual.json"),
+        )
+    except Exception as exc:  # la revisión visual no invalida el render objetivo
+        print(f"AVISO: no se pudo completar la revisión visual: {exc}")
     report_path = os.path.join(d["final"], nombre + "_render_report.json")
     with open(report_path, "w", encoding="utf-8") as handle:
         json.dump(report, handle, ensure_ascii=False, indent=2)
     print("Informe:", report_path)
+    if informe_visual and informe_visual.get("informe"):
+        print("Revisión visual:", informe_visual["informe"])
+        print(f"  estado: {informe_visual['estado']} "
+              f"({len(informe_visual.get('tramos', []))} tramos sospechosos)")
     if findings:
         print("HALLAZGOS DE QA:")
         for finding in findings:

@@ -7,8 +7,9 @@ Acepta, por cada lote, cualquiera de estas formas:
     {"lines": [ ... ]}
     { "texto": "...", "paneles": ["P001"], "pausa": 0.25 }   (una sola línea)
 
-Cada línea puede usar texto/text/narracion/frase, paneles/panels/panel y
-pausa/pause. Los IDs de panel se normalizan: p003/1 -> P003.
+Cada línea puede usar texto/text/narracion/frase, paneles/panels/panel,
+pausa/pause y rotulo/caption (opcional). Los IDs de panel se normalizan:
+p003/1 -> P003.
 
 Uso:
     python fusionar_guion.py --proyecto "D:\\videos\\Player 12"
@@ -105,7 +106,7 @@ def main():
             bruto = campo(cruda, "paneles", "panels", "panel", defecto=[])
             if isinstance(bruto, str):
                 bruto = [bruto]
-            if not isinstance(bruto, list) or not 1 <= len(bruto) <= 2:
+            if not isinstance(bruto, list) or not 1 <= len(bruto) <= 4:
                 errores_lote.append(f"referencias inválidas para la línea «{texto[:40]}»")
                 continue
             pids = []
@@ -126,7 +127,21 @@ def main():
             if not math.isfinite(pausa) or not 0.2 <= pausa <= 0.8:
                 errores_lote.append(f"pausa fuera del rango 0.2–0.8 en «{texto[:40]}»")
                 continue
-            nuevas_lineas.append({"texto": texto, "paneles": pids, "pausa": round(pausa, 3)})
+            nueva = {"texto": texto, "paneles": pids, "pausa": round(pausa, 3)}
+            rotulo = campo(cruda, "rotulo", "caption", defecto=None)
+            if isinstance(rotulo, dict):
+                rotulo = campo(rotulo, "texto", "text", "caption", defecto=None)
+            if isinstance(rotulo, str):
+                rotulo = " ".join(rotulo.split())
+                if len(rotulo) > 64:
+                    errores_lote.append(f"rótulo demasiado largo en la línea «{texto[:40]}»")
+                    continue
+                if rotulo:
+                    nueva["rotulo"] = rotulo
+            elif rotulo is not None:
+                errores_lote.append(f"rótulo inválido en la línea «{texto[:40]}»")
+                continue
+            nuevas_lineas.append(nueva)
         if errores_lote:
             errores.extend(f"{fn}: {error}" for error in errores_lote)
         else:

@@ -38,12 +38,13 @@ Devuelve SOLO un objeto JSON válido, sin markdown ni explicaciones:
 {{"lineas":[{{"texto":"Frase breve en español.","paneles":["P001"],"pausa":0.25}}]}}
 
 Reglas:
-1. Una idea por línea; 1 o 2 paneles por línea.
+1. Una idea por línea; usa de 1 a 4 paneles por línea (3 o 4 solo si la acción lo requiere).
 2. Español neutro, presente narrativo, frases cortas.
 3. No inventes hechos que no se vean en la hoja.
 4. Conserva los nombres propios.
 5. pausa entre 0.2 y 0.8; usa 0.55 al cambiar de escena.
 6. Todos los paneles citados deben existir en la hoja.
+7. Opcional: añade "rotulo" con el nombre del personaje si aparece claramente en el panel.
 """
 
 
@@ -100,6 +101,18 @@ def pedir(url, modelo, prompt, imagen, temperatura, max_tokens):
     return data, time.time() - t0
 
 
+def normalizar_rotulo(valor):
+    """Devuelve un rótulo breve o None; acepta texto o {texto, color}."""
+    if isinstance(valor, dict):
+        valor = valor.get("texto") or valor.get("text") or valor.get("caption")
+    if not isinstance(valor, str):
+        return None
+    texto = " ".join(valor.split())
+    if not texto:
+        return None
+    return texto[:64]
+
+
 def normalizar_lote(obj):
     if not isinstance(obj, dict):
         return None
@@ -122,7 +135,11 @@ def normalizar_lote(obj):
             pausa = min(max(float(pausa), 0.1), 1.5)
         except (TypeError, ValueError):
             pausa = 0.25
-        limpias.append({"texto": texto, "paneles": pids, "pausa": round(pausa, 3)})
+        limpia = {"texto": texto, "paneles": pids, "pausa": round(pausa, 3)}
+        rotulo = normalizar_rotulo(ln.get("rotulo") or ln.get("caption"))
+        if rotulo:
+            limpia["rotulo"] = rotulo
+        limpias.append(limpia)
     return {"lineas": limpias} if limpias else None
 
 
@@ -164,8 +181,8 @@ def validar_lote(obj, validos):
             paneles = [paneles]
         if not paneles:
             return f"La línea {index} no referencia ningún panel."
-        if not isinstance(paneles, list) or not 1 <= len(paneles) <= 2:
-            return f"La línea {index} debe referenciar 1 o 2 paneles."
+        if not isinstance(paneles, list) or not 1 <= len(paneles) <= 4:
+            return f"La línea {index} debe referenciar entre 1 y 4 paneles."
         if any(not isinstance(pid, str) or not pid.strip() for pid in paneles):
             return f"La línea {index} contiene un ID de panel vacío o inválido."
         if len({str(pid).strip().upper().split("/")[0] for pid in paneles}) != len(paneles):
@@ -184,6 +201,12 @@ def validar_lote(obj, validos):
                 return f"La línea {index} tiene una pausa inválida."
             if not math.isfinite(pause) or not 0.2 <= pause <= 0.8:
                 return f"La línea {index} debe tener una pausa entre 0.2 y 0.8."
+        rotulo = linea.get("rotulo") or linea.get("caption")
+        if isinstance(rotulo, dict):
+            rotulo = rotulo.get("texto") or rotulo.get("text") or rotulo.get("caption")
+        if rotulo is not None and (
+                not isinstance(rotulo, str) or len(" ".join(rotulo.split())) > 64):
+            return f"La línea {index} tiene un rótulo inválido (texto de hasta 64 caracteres)."
     return None
 
 

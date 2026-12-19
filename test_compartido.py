@@ -18,6 +18,7 @@ import compartido.media as media
 import compartido.ocr as ocr
 import compartido.pipeline as pipeline
 import compartido.qa as qa
+import compartido.revision_visual as revision_visual
 from compartido.workflow import (
     add_artifact,
     create_manifest,
@@ -31,6 +32,8 @@ from estudio_local import (
     build_parser,
     command_guard,
     command_init,
+    command_qa,
+    command_revision_visual,
     command_run,
     command_status_runtime,
 )
@@ -845,6 +848,193 @@ class RuntimeSafetyTests(unittest.TestCase):
         parsed = parser.parse_args(["run", "demo", "--plan", "plan.json", "--dry-run"])
         self.assertEqual(parsed.func, command_run)
         self.assertTrue(parsed.dry_run)
+
+    def test_revision_visual_planifica_tramos_sospechosos(self):
+        quality = {
+            "black": [{"start": 10.0, "end": 11.0, "duration": 1.0}],
+            "freeze": [{"start": 11.2, "end": 13.0, "duration": 1.8}],
+            "silence": [{"start": 20.0, "end": 21.0, "duration": 1.0}],
+        }
+        tramos = revision_visual.planificar_tramos(100.0, quality)
+        self.assertEqual(len(tramos), 2)
+        self.assertEqual(tramos[0]["id"], "T01")
+        self.assertEqual((tramos[0]["start"], tramos[0]["end"]), (9.4, 13.6))
+        self.assertEqual(tramos[0]["motivos"], ["congelamiento", "pantalla_negra"])
+        self.assertEqual((tramos[1]["start"], tramos[1]["end"]), (19.4, 21.6))
+        self.assertEqual(tramos[1]["motivos"], ["silencio"])
+
+        largos = revision_visual.planificar_tramos(
+            900.2, {"black": [{"start": 0.0, "end": 900.2}]},
+            margen=0.0, max_intervalo=300.0,
+        )
+        self.assertEqual(len(largos), 4)
+        for tramo in largos:
+            self.assertLessEqual(tramo["end"] - tramo["start"], 300.0 + 1e-9)
+
+        limitados = revision_visual.planificar_tramos(100.0, quality, max_tramos=1)
+        self.assertEqual(len(limitados), 1)
+        self.assertEqual(limitados[0]["id"], "T01")
+
+        cortes = [5.0, 5.02, 6.0, 6.1, 6.2, 6.3]
+        por_cortes = revision_visual.planificar_tramos(
+            10.0, {"black": [], "freeze": [], "silence": []}, cortes=cortes,
+        )
+        motivos = {motivo for tramo in por_cortes for motivo in tramo["motivos"]}
+        self.assertIn("cortes_muy_juntos", motivos)
+        self.assertIn("rafaga_de_cortes", motivos)
+        self.assertEqual(revision_visual.planificar_tramos(0.0, quality), [])
+
+    def test_revision_visual_decodifica_mcp_y_crea_hoja(self):
+        import base64
+
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            carpeta = root / "frames"
+            carpeta.mkdir()
+            resultado = {
+                "isError": False,
+                "content": [
+                    {"type": "text", "text": "Fotograma en 00:01.000 (1.0 s)"},
+                    {"type": "text", "text": "Análisis visual disponible."},
+                    {"type": "image", "data": base64.b64encode(b"jpeg-falso").decode(),
+                     "mimeType": "image/jpeg"},
+                    {"type": "image", "data": base64.b64encode(b"png-falso").decode(),
+                     "mimeType": "image/png"},
+                ],
+            }
+            datos = revision_visual._decodificar_resultado_mcp(resultado, carpeta)
+            self.assertEqual(len(datos["imagenes"]), 2)
+            self.assertTrue(datos["marcas"][0].startswith("Fotograma en"))
+            self.assertIn("Análisis visual", datos["texto"])
+            self.assertTrue(Path(datos["imagenes"][0]).name.endswith(".jpg"))
+            self.assertTrue(Path(datos["imagenes"][1]).name.endswith(".png"))
+            self.assertEqual(Path(datos["imagenes"][0]).read_bytes(), b"jpeg-falso")
+            with self.assertRaises(RuntimeError):
+                revision_visual._decodificar_resultado_mcp(
+                    {"isError": True, "content": [{"type": "text", "text": "fallo"}]},
+                    carpeta,
+                )
+
+            from PIL import Image
+
+            for indice, color in enumerate(((180, 30, 30), (30, 180, 30)), start=1):
+                Image.new("RGB", (64, 36), color).save(carpeta / f"mini_{indice}.png")
+            hoja = revision_visual.crear_hoja_contacto(
+                [str(carpeta / "mini_1.png"), str(carpeta / "mini_2.png")],
+                carpeta / "hoja_contacto.jpg",
+            )
+            self.assertTrue(hoja and Path(hoja).is_file())
+            with Image.open(hoja) as imagen:
+                self.assertEqual(imagen.width, 2 * 360 + 3 * 8)
+                self.assertGreater(imagen.height, 0)
+            self.assertIsNone(revision_visual.crear_hoja_contacto(
+                [], carpeta / "vacia.jpg",
+            ))
+
+    def test_revision_visual_solo_revisa_tramos_y_usa_respaldo(self):
+        metadata = {
+            "width": 320, "height": 180, "fps": 12.0, "duration": 10.0,
+            "has_audio": True,
+        }
+        quality = {
+            "black": [], "freeze": [], "silence": [],
+            "findings": [], "warnings": [],
+        }
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            video = root / "borrador.mp4"
+            video.write_bytes(b"mp4-falso")
+            salida = root / "revision.json"
+            informe = revision_visual.revisar_visual(
+                video, salida=salida, quality=quality, metadata=metadata,
+                usar_mcp=False, detectar_cortes=False,
+            )
+            self.assertEqual(informe["schema"], "revision-visual/v1")
+            self.assertEqual(informe["estado"], "sin_intervalos_sospechosos")
+            self.assertEqual(informe["tramos"], [])
+            self.assertTrue(salida.is_file())
+            self.assertEqual(json.loads(salida.read_text(encoding="utf-8"))["schema"],
+                             "revision-visual/v1")
+            self.assertFalse((root / "borrador_revision_visual").exists())
+
+            quality_evento = dict(quality)
+            quality_evento["silence"] = [
+                {"start": 4.0, "end": 5.0, "duration": 1.0},
+            ]
+            salida2 = root / "revision2.json"
+
+            def mcp_falla(*_args, **_kwargs):
+                raise RuntimeError("video-vision no disponible")
+
+            def respaldo_ffmpeg(_video, tramo, carpeta):
+                carpeta.mkdir(parents=True, exist_ok=True)
+                return {"origen": "ffmpeg", "texto": "fotogramas de respaldo",
+                        "marcas": [], "imagenes": []}
+
+            with (
+                patch.object(revision_visual, "_revisar_tramo_mcp", side_effect=mcp_falla),
+                patch.object(revision_visual, "_revisar_tramo_ffmpeg",
+                             side_effect=respaldo_ffmpeg) as ffmpeg,
+            ):
+                informe2 = revision_visual.revisar_visual(
+                    video, salida=salida2, quality=quality_evento,
+                    metadata=metadata, usar_mcp=True, detectar_cortes=False,
+                )
+            ffmpeg.assert_called_once()
+            self.assertEqual(informe2["estado"], "revisado")
+            self.assertEqual(len(informe2["tramos"]), 1)
+            tramo = informe2["tramos"][0]
+            self.assertEqual(tramo["id"], "T01")
+            self.assertEqual(tramo["origen"], "ffmpeg")
+            self.assertEqual(tramo["motivos"], ["silencio"])
+            self.assertIn("video-vision no disponible", tramo["motivo_respaldo"])
+            self.assertEqual((tramo["start"], tramo["end"]), (3.4, 5.6))
+            self.assertTrue((root / "borrador_revision_visual" / "T01").is_dir())
+
+    def test_cli_qa_y_revision_visual(self):
+        parser = build_parser()
+        parsed = parser.parse_args([
+            "qa", "sample.mp4", "--width", "320", "--height", "180", "--fps", "12",
+            "--deep", "--revision-visual", "--sin-mcp",
+        ])
+        self.assertTrue(parsed.revision_visual)
+        self.assertTrue(parsed.sin_mcp)
+        metadata = {
+            "width": 320, "height": 180, "fps": 12.0, "duration": 1.0,
+            "has_audio": True, "quality": {"warnings": ["aviso"]},
+        }
+        informe = {"estado": "revisado", "informe": "x_revision.json", "tramos": []}
+        output = io.StringIO()
+        with (
+            patch("estudio_local.check_video", return_value=(metadata, ["Fallo"])) as check,
+            patch("estudio_local.revisar_visual", return_value=informe) as visual,
+            contextlib.redirect_stdout(output),
+        ):
+            self.assertEqual(command_qa(parsed), 1)
+        self.assertTrue(check.call_args.kwargs["deep"])
+        visual.assert_called_once()
+        self.assertIn("REVISIÓN VISUAL", output.getvalue())
+
+        args = SimpleNamespace(video="v.mp4", salida="r.json", sin_mcp=True,
+                               sin_cortes=True, max_tramos=2)
+        con_tramo = {
+            "schema": "revision-visual/v1", "estado": "revisado",
+            "informe": "r.json", "tramos": [{
+                "id": "T01", "start": 1.0, "end": 2.0, "motivos": ["silencio"],
+                "origen": "ffmpeg", "fotogramas": 2,
+            }],
+        }
+        output = io.StringIO()
+        with (
+            patch("estudio_local.revisar_visual", return_value=con_tramo) as funcion,
+            contextlib.redirect_stdout(output),
+        ):
+            self.assertEqual(command_revision_visual(args), 0)
+        funcion.assert_called_once_with(
+            "v.mp4", salida="r.json", usar_mcp=False, detectar_cortes=False,
+            maxima_tramos=2,
+        )
+        self.assertIn("T01", output.getvalue())
 
     def test_model_launchers_invoke_safety_guard(self):
         repo = Path(__file__).resolve().parent

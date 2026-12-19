@@ -231,3 +231,51 @@ export type TimelineProps = {
   cues: Cue[];
   subtitulos?: boolean;
 };
+
+/** Props de las composiciones de plantilla (intro/outro, comparativa, gráfico). */
+export type PlantillaBaseProps = {
+  fps?: number;
+  ancho?: number;
+  alto?: number;
+  duracion?: number;
+};
+
+export type IntroOutroProps = PlantillaBaseProps & {
+  kicker?: string;
+  titulo: string;
+  subtitulo?: string;
+  pie?: string;
+  cierreTitulo?: string;
+  cierreTexto?: string;
+  siguiente?: string;
+  llamada?: string;
+  acento?: string;
+};
+
+export type LadoComparativaProps = {
+  titulo: string;
+  color?: string;
+  puntos: string[];
+};
+
+export type ComparativaDemoProps = PlantillaBaseProps & {
+  cabecera?: string;
+  izquierda: LadoComparativaProps;
+  derecha: LadoComparativaProps;
+  veredicto?: string;
+};
+
+export type DatoBarraProps = {
+  etiqueta: string;
+  valor: number;
+  color?: string;
+  sufijo?: string;
+};
+
+export type GraficoDemoProps = PlantillaBaseProps & {
+  titulo?: string;
+  subtitulo?: string;
+  datos: DatoBarraProps[];
+  maximo?: number;
+  unidad?: string;
+};

@@ -515,6 +515,34 @@ class PuenteTests(unittest.TestCase):
         self.assertNotIn("qa", manifiesto["stages"])
         self.assertNotIn("video", manifiesto["artifacts"])
 
+    def test_plantillas_remotion_registradas_y_sin_recursos_externos(self) -> None:
+        raiz = Path(__file__).resolve().parent
+        root = (raiz / "src" / "Root.tsx").read_text(encoding="utf-8")
+        for ident in ("Prueba", "Historia", "Timeline",
+                      "IntroOutro", "Comparativa", "GraficoBarras"):
+            self.assertIn(f'id="{ident}"', root)
+        for rel in (
+            "src/componentes/FondoAnimado.tsx",
+            "src/componentes/Intro.tsx",
+            "src/componentes/Outro.tsx",
+            "src/componentes/Comparativa.tsx",
+            "src/componentes/GraficoBarras.tsx",
+            "src/componentes/index.ts",
+            "src/videos/plantillas/IntroOutro.tsx",
+            "src/videos/plantillas/Comparativa.tsx",
+            "src/videos/plantillas/GraficoBarras.tsx",
+            "plantillas/componentes.md",
+        ):
+            self.assertTrue((raiz / rel).is_file(), rel)
+        index = (raiz / "src" / "componentes" / "index.ts").read_text(encoding="utf-8")
+        for export in ("FondoAnimado", "TarjetaIntro", "TarjetaOutro",
+                       "Comparativa", "GraficoBarras"):
+            self.assertIn(export, index)
+        for archivo in (raiz / "src" / "componentes").glob("*.tsx"):
+            contenido = archivo.read_text(encoding="utf-8")
+            self.assertNotIn("http://", contenido)
+            self.assertNotIn("https://", contenido)
+
     def test_render_solo_props_no_ejecuta_remotion(self) -> None:
         historia = self.crear_historia()
         salida = self.tmp / "out" / "video.mp4"

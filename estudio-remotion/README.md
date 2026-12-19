@@ -207,6 +207,52 @@ comprueba lint, renderiza borrador 540p con fotogramas y QA, y al aprobar el
 final 1080p en `out\<slug>.mp4`. Para crear un vídeo nuevo solo cambias el
 brief; el resto del flujo es reutilizable.
 
+## Librería de componentes y plantillas
+
+Además de las composiciones con JSON (`Historia`, `Timeline`), el proyecto
+incluye componentes reutilizables en `src/componentes/` y composiciones de
+ejemplo registradas en `src/Root.tsx`:
+
+| Composición | Componente | Props principales |
+|---|---|---|
+| `IntroOutro` | `TarjetaIntro` + `TarjetaOutro` | `titulo`, `subtitulo`, `kicker`, `pie`, `cierreTitulo`, `cierreTexto`, `siguiente`, `llamada`, `acento`, `duracion` |
+| `Comparativa` | `Comparativa` | `cabecera`, `izquierda`/`derecha` (`titulo`, `color`, `puntos[]`), `veredicto` |
+| `GraficoBarras` | `GraficoBarras` | `titulo`, `subtitulo`, `datos[]` (`etiqueta`, `valor`, `color`, `sufijo`), `maximo`, `unidad` |
+
+Todas usan `duracion`, `fps`, `ancho` y `alto` opcionales vía
+`calculateMetadata` (por defecto 5 s a 1920×1080 y 30 fps) y se pueden
+renderizar sin tocar las composiciones existentes:
+
+```powershell
+cd "F:\IA en local\estudio-remotion"
+cmd /c "npx remotion render IntroOutro out/intro_outro.mp4"
+cmd /c "npx remotion render Comparativa out/comparativa.mp4"
+cmd /c "npx remotion render GraficoBarras out/grafico.mp4"
+
+# Con props propias
+cmd /c "npx remotion render GraficoBarras out/datos.mp4 --props=datos.json"
+```
+
+Para reutilizarlos en un vídeo propio:
+
+```tsx
+import {
+  TarjetaIntro,
+  TarjetaOutro,
+  Comparativa,
+  GraficoBarras,
+} from "../componentes";
+```
+
+`FondoAnimado` aporta el fondo con halos y rejilla; todos los componentes son
+locales y deterministas (usan `spring`/`interpolate` de Remotion, sin recursos
+externos). Los tipos de props están en `src/tipos.ts` (`IntroOutroProps`,
+`ComparativaDemoProps`, `GraficoDemoProps`). `IntroOutro` reparte la duración
+entre intro y outro; `Comparativa` admite dos o más puntos por lado;
+`GraficoBarras` admite valores 0 o positivos y muestra el valor animado con
+`sufijo` o `unidad`. Ejemplos de props y uso combinado en
+`plantillas/componentes.md`.
+
 ## Licencia
 
 Remotion es gratuito para particulares y empresas de hasta 3 empleados; para

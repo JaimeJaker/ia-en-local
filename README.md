@@ -239,8 +239,10 @@ cmd /c "npx remotion render Prueba out/prueba.mp4"  # render local
 
 En este equipo hay que usar `cmd /c` porque PowerShell bloquea `npm.ps1`/`npx.ps1`.
 Composiciones registradas: `Prueba`, `Historia` (consume los bloques de
-`historia.json` de estudio-video) y `Timeline` (subtítulos + audio de
-`local-timeline/v1` de estudio-manga).
+`historia.json` de estudio-video), `Timeline` (subtítulos + audio de
+`local-timeline/v1` de estudio-manga) y las plantillas `IntroOutro`,
+`Comparativa` y `GraficoBarras` con componentes reutilizables en
+`src/componentes/` (ver [estudio-remotion/README.md](estudio-remotion/README.md)).
 
 El puente `estudio-remotion/puente.py` hace todo el flujo local: normaliza el
 JSON a props, copia audio/fotos a `public/jobs/<job>/` sin tocar originales,
@@ -336,6 +338,14 @@ $py = "<venv-voz>\Scripts\python.exe"  # venv_dir de voz-tts\config.local.json
   --salida-dir ruta\voz `
   --perfil Neutral
 ```
+
+Para llevar la voz a otro equipo: ejecuta `voz-tts\crear_paquete.ps1`, copia el
+ZIP generado en `cache_dir` y extráelo conservando la estructura (`voz-tts\`,
+`compartido\`, `guard_model.ps1`, `estudio_local.py`). Copia también la carpeta
+de modelos de Chatterbox y ejecuta `voz-tts\instalar.ps1`. El paquete excluye
+`config.local.json`, modelos, voces, preferencias y audios; la guarda que impide
+usar Chatterbox y Qwen a la vez sigue activa. Pasos completos en
+[voz-tts/README.md](voz-tts/README.md).
 
 ## Puertos y entornos locales
 
