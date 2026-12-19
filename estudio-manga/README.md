@@ -1,8 +1,8 @@
 # Estudio Manga
 
 Toolkit local para convertir páginas de manga/manhwa en guiones, narración y
-vídeos con paneles. El flujo puede ejecutarse en local; `audio.py --modo edge`
-es una alternativa online y requiere conexión a internet.
+vídeos con paneles. Todo el flujo es local: la voz se obtiene con Chatterbox,
+con WAV por línea o con una narración completa alineada con faster-whisper.
 
 ## Scripts
 
@@ -14,7 +14,7 @@ es una alternativa online y requiere conexión a internet.
 | `herramientas/paneles.py` | Numera paneles y crea hojas de contacto. |
 | `herramientas/guion_lotes.py` | Genera lotes de guion con Qwen4 y valida IDs existentes. |
 | `herramientas/fusionar_guion.py` | Fusiona lotes en `guion.json`. |
-| `herramientas/audio.py` | Construye `narracion.wav` y `build/timeline.json`; soporta Edge, líneas y Chatterbox. |
+| `herramientas/audio.py` | Construye `narracion.wav` y `build/timeline.json`; admite líneas, narración alineada y Chatterbox local. |
 | `pipeline/assets.py` | Crea fondos y primeros planos. |
 | `pipeline/render.py` | Renderiza el borrador/final con Ken Burns, subtítulos y música opcional con ducking. |
 | `herramientas/verificar_mp4.py` | Comprueba resolución, FPS, duración y pista de audio. |
@@ -36,7 +36,8 @@ python .\pipeline\render.py --proyecto "F:\proyectos\ejemplo" --escala 0.5
 Para un proyecto sin servicios externos, ejecuta `guion_lotes.py` contra un
 servidor local compatible con OpenAI y prepara voz localmente (`--modo lineas`,
 `--modo chatterbox` o `--modo narracion` con el modelo faster-whisper local).
-`--modo edge` usa Edge TTS online.
+`--modo edge` está retirado y termina con un error explícito: no se usa Edge TTS
+ni ningún servicio online de voz.
 
 `extraer_cbz.py` limita por defecto la extracción a 2 GiB y 10 000 páginas.
 `--limpiar` reemplaza las imágenes que ya haya en `paginas/`; sin esa opción,

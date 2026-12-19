@@ -22,7 +22,7 @@ video 3/
 │   └── alineacion.json         # transcripción con tiempos (Whisper)
 ├── transcribir.py              # recorta el audio y genera alineacion.json
 ├── parte4.py                   # escena de Manim
-├── manim.cfg                   # ffmpeg portable
+├── manim.cfg                   # render.ps1 añade el ffmpeg portable
 ├── render.ps1                  # script de render
 └── media/                      # salidas intermedias de Manim
 ```

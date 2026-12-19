@@ -116,8 +116,8 @@ También puedes elegir **Automático** directamente en:
 Para lotes desde terminal:
 
 ```powershell
-C:\llm\envs\voz-tts\Scripts\python.exe -B `
-  "F:\IA en local\voz-tts\batch_tts.py" `
+$py = "<venv-voz>\Scripts\python.exe"  # venv_dir de voz-tts\config.local.json
+& $py -B ".\voz-tts\batch_tts.py" `
   --guion "F:\ruta\guion.json" `
   --salida-dir "F:\ruta\voz" `
   --voz "Voz integrada" `

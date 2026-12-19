@@ -94,7 +94,7 @@ externos, Remotion Lambda, Edge TTS ni descargas automáticas de modelos.
 - Tras editar la lista ejecuta:
   `python "F:\IA en local\configurar_navegacion_qwen.py"` (y `--verificar` para
   comprobar). El script escribe el bloque `// INICIO reglas_navegacion_qwen` en
-  la config global `C:\Users\JaimeJaker\.config\opencode\opencode.jsonc`, en
+  la config global `%USERPROFILE%\.config\opencode\opencode.jsonc`, en
   `F:\IA en local\opencode.jsonc` y en `opencode.v2.jsonc`.
 - Reglas generadas (gana la última coincidente): `websearch` siempre `deny`,
   `webfetch` `deny` por defecto y `allow` solo para cada enlace de la lista;
@@ -127,7 +127,7 @@ externos, Remotion Lambda, Edge TTS ni descargas automáticas de modelos.
     FLAC, OGG, OPUS, WMA, AIFF) mediante faster-whisper local.
   - `video_analyze` / `video_detail` con `include_audio=true` sincronizan
     transcripción y fotogramas (solo vídeo).
-  - Rutas autorizadas: `F:\IA en local`, `C:\Users\JaimeJaker\Videos`,
+  - Rutas autorizadas: `F:\IA en local`, `%USERPROFILE%\Videos`,
     `F:\test de videos\player_video\build\final`, `F:\videos`.
 - Para pedir una transcripción, da la ruta absoluta local; no adjuntes audio al
   chat (el modelo no lo escucha).

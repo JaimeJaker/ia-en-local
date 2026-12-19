@@ -45,8 +45,13 @@ if (-not (Test-Path $py)) { Write-Error "Venv no encontrado: $py"; exit 1 }
 # --- ffmpeg portable ---
 $ffmpeg = (& $py -c "import imageio_ffmpeg; print(imageio_ffmpeg.get_ffmpeg_exe())").Trim()
 if (-not (Test-Path $ffmpeg)) { Write-Error "ffmpeg no encontrado: $ffmpeg"; exit 1 }
-$cfg = Get-Content "manim.cfg" | ForEach-Object {
-    if ($_ -match '^ffmpeg_binary = ') { "ffmpeg_binary = $ffmpeg" } else { $_ }
+$cfg = Get-Content "manim.cfg"
+if ($cfg -match '^ffmpeg_binary = ') {
+    $cfg = $cfg | ForEach-Object {
+        if ($_ -match '^ffmpeg_binary = ') { "ffmpeg_binary = $ffmpeg" } else { $_ }
+    }
+} else {
+    $cfg = @($cfg) + "ffmpeg_binary = $ffmpeg"
 }
 [System.IO.File]::WriteAllLines((Join-Path $PSScriptRoot "manim.cfg"), $cfg,
     (New-Object System.Text.UTF8Encoding($false)))

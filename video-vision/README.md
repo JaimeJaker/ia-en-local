@@ -57,7 +57,7 @@ Las herramientas pesadas se ejecutan en un hilo de trabajo y se serializan entre
 2. Para transcripción, instala las dependencias fijadas en `video-vision/requirements-audio.txt` dentro de **el mismo Python que ejecuta el MCP**. Las dependencias base/opcionales del análisis visual (Pillow, solo para deduplicar fotogramas parecidos) están en `video-vision/requirements.txt`. Este equipo usa un entorno aislado CPython 3.13 porque las ruedas binarias de CTranslate2/PyAV no estaban disponibles para su Python 3.15. Coloca un modelo faster-whisper local (empieza por `base`; `small` requiere más recursos). El servidor no descarga modelos ni llama servicios de inferencia remotos. En la RTX 2060 de 6 GB, Whisper usa CPU/int8 para dejar la GPU al Qwen:
 
    ```text
-   video_configure whisper_model_path="C:\\Users\\JaimeJaker\\.cache\\opencode-video-vision\\models\\faster-whisper-base" whisper_device="cpu" whisper_compute_type="int8" whisper_cpu_threads=4 audio_chunk_seconds=300 audio_enabled=true
+   video_configure whisper_model_path="C:\\Users\\<usuario>\\.cache\\opencode-video-vision\\models\\faster-whisper-base" whisper_device="cpu" whisper_compute_type="int8" whisper_cpu_threads=4 audio_chunk_seconds=300 audio_enabled=true
    ```
 
    Para usar CUDA, instala una build compatible de CTranslate2 y configura `whisper_device="cuda"`. `video_setup` solo advierte de competencia de VRAM cuando detecta un Qwen cargado, sin cargar inferencia para comprobarlo.
@@ -72,10 +72,10 @@ Las herramientas pesadas se ejecutan en un hilo de trabajo y se serializan entre
 
    El servidor usa la ruta absoluta de Python de esta instalación. Si cambias de Python, edita el campo `command` del bloque `mcp.servers.video-vision`.
 
-4. Autoriza directorios de vídeo exactos. La configuración actual permite `F:\IA en local`, `C:\Users\JaimeJaker\Videos`, `F:\test de videos\player_video\build\final` y `F:\videos`; no autoriza unidades completas. Para agregar otra carpeta existente, usa `video_configure authorized_roots=[...]` conservando las raíces actuales.
+4. Autoriza directorios de vídeo exactos. La configuración de ejemplo permite `F:\IA en local`, `C:\Users\<usuario>\Videos`, `F:\test de videos\player_video\build\final` y `F:\videos`; no autoriza unidades completas. Para agregar otra carpeta existente, usa `video_configure authorized_roots=[...]` conservando las raíces actuales.
 
    ```text
-   video_configure authorized_roots=["C:\\Videos", "C:\\Users\\JaimeJaker\\Videos"]
+   video_configure authorized_roots=["C:\\Videos", "C:\\Users\\<usuario>\\Videos"]
    ```
 
    O desde OpenCode: pide al agente que invoque `video_configure` con esas carpetas. Solo se aceptan rutas existentes; se resuelven enlaces simbólicos antes de comprobar que el archivo permanezca dentro de una raíz autorizada.

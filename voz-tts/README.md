@@ -19,6 +19,8 @@ Se abrirá `http://127.0.0.1:7860`. Para detener el servidor:
 
 La aplicación no carga el modelo hasta la primera generación. Tras la descarga inicial funciona sin conexión; el lanzador activa el modo offline. Para iniciar sin abrir el navegador (por ejemplo, al probar), usa `.\iniciar_voz.ps1 -NoBrowser`; en ese modo el servidor queda activo hasta que ejecutes `.\iniciar_voz.ps1 -Stop`. Las muestras deben durar entre 10 y 30 segundos y quedan en `voces\`; los WAV generados quedan en `salidas\`. Puedes cancelar una solicitud mientras espera en la cola antes de iniciar; si la síntesis ya comenzó, se detendrá al terminar la frase TTS. También puedes renombrar voces desde «Mis voces» o liberar el modelo/VRAM sin cerrar la interfaz. Al borrar una voz, el WAV se mueve a `voces\.papelera\` para poder recuperarlo desde el Explorador de Windows.
 
+Los lanzadores (`GeneradorDeVoz.bat`, `GeneradorDeVoz.ps1`, `iniciar_voz.ps1` y `GeneradorDeVoz.cs`) ejecutan `guard_model.ps1` antes de arrancar. Si Qwen u otro consumidor mantiene la reserva GPU o el modelo contrario está activo, bloquean el arranque y muestran el motivo; no se deben cargar Qwen y Chatterbox a la vez.
+
 ### Cierre del servidor
 
 Al iniciar desde `GeneradorDeVoz.bat`, el servidor corre en primer plano dentro de la ventana CMD. Deja esa ventana abierta mientras usas la aplicación y ciérrala manualmente para detener el servidor. Cerrar la pestaña del navegador no detiene la consola ni el servidor.
@@ -31,10 +33,15 @@ Si prefieres que el servidor se ejecute en segundo plano y se cierre al cerrar e
 
 ## Ubicaciones
 
-- Entorno: `C:\llm\envs\voz-tts\`
-- Modelos: `C:\llm\models\chatterbox\`
-- Cachés HF, Torch y pip: `C:\llm\cache\`
-- Código, voces y audios: `F:\IA en local\voz-tts\`
+Las rutas se leen de `config.json` (valores portables por defecto) y de
+`config.local.json` (ignorado por Git), con precedencia de las variables
+`VOZ_PROJECT_DIR`, `VOZ_MODEL_DIR`, `VOZ_CACHE_DIR`, `VOZ_VENV_DIR` y
+`VOZ_SERVER_PORT`. En la instalación local actual, `config.local.json` fija:
+
+- Entorno (`venv_dir`): `C:\llm\envs\voz-tts\`
+- Modelos (`model_dir`): `C:\llm\models\chatterbox\`
+- Cachés HF, Torch y pip (`cache_dir`): `C:\llm\cache\`
+- Código, voces y audios: carpeta `voz-tts\` del repositorio (o `VOZ_PROJECT_DIR`)
 
 El lanzador establece las variables de caché solo para sus procesos; no cambia variables globales de Windows. La interfaz intenta usar GPU si hay al menos 4,5 GiB libres. Si no alcanza la memoria, avisa y usa CPU.
 
@@ -43,10 +50,11 @@ El lanzador establece las variables de caché solo para sus procesos; no cambia 
 El entorno comprobado usa Python 3.11.9 y las versiones fijadas en `requirements.txt` (torch/torchaudio 2.6.0+cu124, Gradio 6.8.0, Chatterbox 0.1.7, NumPy 1.26.4 y librosa 0.11.0). Para recrear el entorno:
 
 ```powershell
-& "C:\llm\envs\voz-tts\Scripts\python.exe" -m pip install -r requirements.txt
+$py = "<venv-voz>\Scripts\python.exe"  # venv_dir de config.local.json
+& $py -m pip install -r requirements.txt
 ```
 
-El archivo incluye instrucciones para sustituir las ruedas CUDA por las de CPU. El proyecto es un repositorio git; usa `git status` y `git diff` para revisar cambios antes de tocar los lanzadores.
+El archivo incluye instrucciones para sustituir las ruedas CUDA por las de CPU. En el resto de ejemplos, `$py` se refiere al Python de ese entorno virtual configurado. El proyecto es un repositorio git; usa `git status` y `git diff` para revisar cambios antes de tocar los lanzadores.
 
 ## Probar con GPU
 
@@ -55,14 +63,14 @@ Cierra Qwen y cualquier otra tarea que use la GPU; comprueba el espacio disponib
 La prueba mínima de Fase 3, que fuerza CPU, se ejecuta con:
 
 ```powershell
-& "C:\llm\envs\voz-tts\Scripts\python.exe" -B "F:\IA en local\voz-tts\prueba_minima.py"
+& $py -B ".\prueba_minima.py"
 ```
 
 ## Ejecutable y acceso directo
 
 En el escritorio hay un acceso directo **«Generador de Voz»** que apunta a `GeneradorDeVoz.bat`. Al hacer doble clic, se abre una ventana CMD que permanece abierta mientras el servidor corre y también abre el navegador en `http://127.0.0.1:7860`. Cierra la ventana CMD manualmente para detener el servidor.
 
-El `.bat` detiene primero cualquier instancia anterior registrada por `iniciar_voz.ps1`. Si el puerto 7860 sigue ocupado por un proceso que no puede identificar como Voz local, no lo detiene y muestra el error en la consola. El lanzador PowerShell guarda el PID en `C:\llm\cache\voz-tts-server.pid`; sus logs quedan en `C:\llm\cache\voz-tts-<fecha>.stdout.log` / `.stderr.log`.
+El `.bat` detiene primero cualquier instancia anterior registrada por `iniciar_voz.ps1`. Si el puerto 7860 sigue ocupado por un proceso que no puede identificar como Voz local, no lo detiene y muestra el error en la consola. El lanzador PowerShell guarda el PID en `<cache_dir>\voz-tts-server.pid`; sus logs quedan en `<cache_dir>\voz-tts-<fecha>.stdout.log` / `.stderr.log` (con `cache_dir` de `config.local.json`, `C:\llm\cache\` en este equipo).
 
 Para iniciar manualmente desde PowerShell:
 
@@ -132,8 +140,7 @@ usa cuando se solicita interpretación automática.
 Para lotes completos, añade `--director`:
 
 ```powershell
-C:\llm\envs\voz-tts\Scripts\python.exe -B `
-  "F:\IA en local\voz-tts\batch_tts.py" `
+& $py -B .\batch_tts.py `
   --guion "F:\ruta\guion.json" `
   --salida-dir "F:\ruta\voz" `
   --voz "Voz integrada" `
@@ -144,8 +151,7 @@ C:\llm\envs\voz-tts\Scripts\python.exe -B `
 Para analizar sin crear WAV:
 
 ```powershell
-C:\llm\envs\voz-tts\Scripts\python.exe -B `
-  "F:\IA en local\voz-tts\batch_tts.py" `
+& $py -B .\batch_tts.py `
   --guion "F:\ruta\guion.json" `
   --salida-dir "F:\ruta\voz" `
   --director `
@@ -176,14 +182,14 @@ Pruebas offline de segmentación, validación JSON, persistencia, controles real
 
 ```powershell
 cd "F:\IA en local\voz-tts"
-& "C:\llm\envs\voz-tts\Scripts\python.exe" -B -m unittest -v test_narration.py test_render_pipeline.py
+& $py -B -m unittest -v test_narration.py test_render_pipeline.py
 ```
 
 Comprobación de inicio de interfaz sin cargar el modelo (solo vista previa en el puerto 7861):
 
 ```powershell
 $env:VOZ_SOLO_UI = '1'
-& "C:\llm\envs\voz-tts\Scripts\python.exe" -B .\app.py
+& $py -B .\app.py
 ```
 
 Para restaurar el archivo principal anterior a estos cambios (copia guardada el 13-12-2026), desde PowerShell:

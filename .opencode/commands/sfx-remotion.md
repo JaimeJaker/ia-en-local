@@ -13,7 +13,7 @@ audio y no instales paquetes npm nuevos. No modifiques `Prueba`, `Historia`,
 ## 1 · Localizar el proyecto y la composición
 
 - Si en los argumentos viene una carpeta de proyecto (por ejemplo
-  `C:\Users\JaimeJaker\Documents\video 4 remotion`), trabaja ahí; si no, usa el
+  `%USERPROFILE%\Documents\video 4 remotion`), trabaja ahí; si no, usa el
   proyecto Remotion del argumento o pregunta cuál es.
 - Identifica la composición y su `src/Root.tsx` (duración, fps, escenas). Si hay
   dudas, pregunta antes de tocar nada.

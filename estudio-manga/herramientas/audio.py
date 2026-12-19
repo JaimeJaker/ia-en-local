@@ -7,18 +7,17 @@ Modos:
   narracion  Usa voz/narracion.wav con toda la narración y alinea el texto del
              guion con faster-whisper. El audio debe contener SOLO las frases
              (el título y el cierre se añaden como silencio).
-  edge       Sintetiza con Edge TTS las líneas que falten (online, solo
-             previsualización) y luego actúa como "lineas".
   chatterbox Sintetiza todas las líneas con voz-tts local y luego actúa como
              "lineas"; no usa internet.
+  edge       Retirado: el proyecto es local y no usa Edge TTS ni servicios
+             online. Se mantiene en --modo solo para dar un error explícito.
 
 Uso:
     python audio.py --proyecto "D:\\videos\\Player 12"
     python audio.py --proyecto ... --modo narracion
-    python audio.py --proyecto ... --modo edge
+    python audio.py --proyecto ... --modo chatterbox
 """
 import argparse
-import asyncio
 import math
 import os
 import subprocess
@@ -86,20 +85,6 @@ def buscar_audio(d, lid):
     return None
 
 
-async def sintetizar_edge(texto, voz, rate, destino_mp3):
-    import edge_tts
-    for intento in range(4):
-        try:
-            c = edge_tts.Communicate(texto, voz, rate=rate)
-            await c.save(destino_mp3)
-            if os.path.getsize(destino_mp3) > 2000:
-                return True
-        except Exception as e:
-            print("  reintento", intento + 1, e)
-            await asyncio.sleep(1.5 * (intento + 1))
-    return False
-
-
 def modo_chatterbox(cfg, d, guion, guion_archivo="guion.json"):
     repo_root = Path(__file__).resolve().parents[2]
     python_exe = str(cfg.get("chatterbox_python") or os.environ.get("CHATTERBOX_PYTHON") or sys.executable)
@@ -127,28 +112,14 @@ def modo_chatterbox(cfg, d, guion, guion_archivo="guion.json"):
         args.append("--director")
 
     subprocess.run(args, check=True, shell=False, timeout=3600)
-    return modo_lineas(cfg, d, guion, usar_edge=False, forzar_reconvertir=True)
+    return modo_lineas(cfg, d, guion, forzar_reconvertir=True)
 
 
-def modo_lineas(cfg, d, guion, usar_edge=False, forzar_reconvertir=False):
+def modo_lineas(cfg, d, guion, forzar_reconvertir=False):
     lineas = guion["lineas"]
     titulo, cierre = float(cfg["titulo_dur"]), float(cfg["cierre_dur"])
     if not math.isfinite(titulo) or not math.isfinite(cierre) or titulo < 0 or cierre < 0:
         raise SystemExit("titulo_dur y cierre_dur deben ser duraciones finitas no negativas.")
-
-    if usar_edge:
-        faltan = [ln for ln in lineas if not buscar_audio(d, ln["id"])]
-        if faltan:
-            print(f"Sintetizando {len(faltan)} líneas con Edge TTS ({cfg['voz']})...")
-
-            async def tarea():
-                for ln in faltan:
-                    mp3 = os.path.join(d["voice"], ln["id"] + ".mp3")
-                    if os.path.exists(mp3) and os.path.getsize(mp3) > 2000:
-                        continue
-                    ok = await sintetizar_edge(ln["texto"], cfg["voz"], cfg["rate"], mp3)
-                    print(("  ok " if ok else "  FALLO ") + ln["id"])
-            asyncio.run(tarea())
 
     chunks, cursor, tl = [], titulo, []
     for ln in lineas:
@@ -161,7 +132,8 @@ def modo_lineas(cfg, d, guion, usar_edge=False, forzar_reconvertir=False):
         origen = buscar_audio(d, ln["id"])
         if not origen:
             raise SystemExit(
-                f"Falta el audio de {ln['id']}. Copia voz/{ln['id']}.wav o usa --modo edge.")
+                f"Falta el audio de {ln['id']}. Copia voz/{ln['id']}.wav "
+                "o sintetízalo en local con --modo chatterbox.")
         wav = os.path.join(d["voice"], ln["id"] + ".wav")
         necesita_convertir = (
             forzar_reconvertir
@@ -326,6 +298,12 @@ def main():
     ap.add_argument("--guion", default="guion.json")
     args = ap.parse_args()
 
+    if args.modo == "edge":
+        raise SystemExit(
+            "El modo 'edge' (Edge TTS online) está retirado: este proyecto solo "
+            "admite audio local. Usa --modo lineas, chatterbox o narracion."
+        )
+
     cfg = cargar_proyecto(args.proyecto)
     d = dirs(cfg)
     guion = cargar_json(os.path.join(d["raiz"], args.guion))
@@ -342,7 +320,7 @@ def main():
     elif modo == "narracion":
         modo_narracion(cfg, d, guion)
     else:
-        modo_lineas(cfg, d, guion, usar_edge=(modo == "edge"))
+        modo_lineas(cfg, d, guion)
 
 
 if __name__ == "__main__":

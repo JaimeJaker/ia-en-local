@@ -206,7 +206,7 @@ nada al cambiar:
 
 Qué se tocó:
 
-- `C:\Users\JaimeJaker\.config\opencode\opencode.jsonc` (config global V2):
+- `%USERPROFILE%\.config\opencode\opencode.jsonc` (config global V2):
   se añadió el proveedor `strata` con `apiKey: "strata-local"`, límites
   131 072/16 384 y los mismos timeouts (900 s cabecera, 600 s chunk).
 - `F:\IA en local\opencode.v1.jsonc` (plantilla CLI V1): se añadió el mismo

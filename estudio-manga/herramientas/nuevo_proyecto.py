@@ -6,7 +6,7 @@ Uso:
         --serie Player --capitulo 12 --parte 1
 
 Crea la estructura, escribe proyecto.json y, si se indica --cbz, extrae las
-páginas. No copia el toolkit: los scripts viven en F:\\IA en local\\estudio-manga.
+páginas. No copia el toolkit: los scripts viven en la carpeta estudio-manga del repositorio.
 """
 import argparse
 import os
@@ -69,7 +69,7 @@ def main():
     print(f'  2. python paneles.py --proyecto "{raiz}"')
     print('  3. El agente lee hojas/ por lotes y escribe lotes/*.json')
     print(f'  4. python fusionar_guion.py --proyecto "{raiz}"')
-    print('  5. Copia los audios a voz/ (L01.wav, L02.wav, ...) o usa --tts edge')
+    print('  5. Copia los audios a voz/ (L01.wav, L02.wav, ...) o usa audio.py --modo chatterbox')
     print(f'  6. python audio.py --proyecto "{raiz}"')
     print(f'  7. python assets.py --proyecto "{raiz}"')
     print(f'  8. python render.py --proyecto "{raiz}" --escala 0.5')

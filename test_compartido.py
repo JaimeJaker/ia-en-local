@@ -854,11 +854,21 @@ class RuntimeSafetyTests(unittest.TestCase):
             "qwen4-lab/run_server.ps1": "-Target 'qwen'",
             "voz-tts/iniciar_voz.ps1": "-Target 'tts'",
             "voz-tts/GeneradorDeVoz.ps1": "-Target 'tts'",
+            "voz-tts/GeneradorDeVoz.cs": "-Target tts",
         }
         for name, expected_call in expected.items():
-            content = (repo / name).read_text(encoding="utf-8")
+            content = (repo / name).read_text(encoding="utf-8-sig")
             self.assertIn("guard_model.ps1", content, name)
             self.assertIn(expected_call, content, name)
+
+    def test_voice_launcher_csharp_has_no_hardcoded_machine_paths(self):
+        source = (Path(__file__).resolve().parent / "voz-tts" / "GeneradorDeVoz.cs").read_text(
+            encoding="utf-8-sig"
+        )
+        for marker in ("C:\\llm\\", "F:\\IA en local", "JaimeJaker"):
+            self.assertNotIn(marker, source)
+        for marker in ("config.local.json", "VOZ_PROJECT_DIR", "VOZ_VENV_DIR", "VOZ_CACHE_DIR"):
+            self.assertIn(marker, source)
 
 
 if __name__ == "__main__":

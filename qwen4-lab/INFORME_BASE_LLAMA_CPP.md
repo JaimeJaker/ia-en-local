@@ -89,7 +89,7 @@ El proxy `opencode_proxy.py` reescribe cada petición de chat para forzar:
 |---|---|
 | Versión CLI | opencode-ai 1.18.35 (V1) |
 | App | OpenCode Desktop en modo **V2** (`opencode.jsonc` con `providers`) |
-| Config global | `C:\Users\JaimeJaker\.config\opencode\opencode.jsonc` |
+| Config global | `%USERPROFILE%\.config\opencode\opencode.jsonc` |
 | Proveedor | `local` → `@opencode/ai/providers/openai-compatible` |
 | baseURL | `http://127.0.0.1:8082/v1` (proxy → 8080) |
 | Modelo | `local/qwen4` — "Qwen4-35B-A3B IQ2_XS (128k)" |

@@ -17,7 +17,7 @@ estudio-video/
 │   ├── escena.py         esqueleto Manim con helpers y sincronización
 │   ├── transcribir.py    recorte + faster-whisper -> alineacion.json
 │   ├── render.ps1        render genérico (480p/720p/1080p)
-│   ├── manim.cfg         media_dir + ffmpeg portable
+│   ├── manim.cfg         media_dir; render.ps1 añade el ffmpeg portable
 │   ├── opencode.jsonc    permisos del proyecto
 │   └── guion.txt
 ├── herramientas/

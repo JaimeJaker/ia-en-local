@@ -252,6 +252,16 @@ class MangaPlan2Tests(unittest.TestCase):
                 render.render_shot(*args)
                 self.assertEqual(run.call_count, 2)
 
+    def test_edge_mode_is_rejected_as_local_only(self):
+        source = (TOOLS / "audio.py").read_text(encoding="utf-8")
+        self.assertNotIn("edge_tts", source)
+        self.assertNotIn("asyncio", source)
+        with self.assertRaises(SystemExit) as raised:
+            self.run_script(audio, "--proyecto", "no-existe", "--modo", "edge")
+        message = str(raised.exception)
+        self.assertIn("retirado", message)
+        self.assertIn("local", message)
+
     def test_synthetic_audio_to_render_pipeline_passes_ffprobe_qa(self):
         from comun import cargar_proyecto, dirs
 
