@@ -95,6 +95,7 @@ python -B -m unittest -v test_compartido.py
 | `opencode.jsonc` | Configuración activa de OpenCode V2: modelo predeterminado `local/qwen4` y MCP local `video-vision`. |
 | `.opencode/commands/` | Comandos `/watch-video`, `/setup-video-vision`, `/revisar-render`, `/crear-manga`, `/crear-voz`, `/estado-proyecto`, `/crear-video-remotion`, `/mi-video-remotion`, `/animacion-2d-remotion` y `/sfx-remotion`. |
 | `.opencode/skills/` | Skills de proyecto: `video-perception` (análisis de vídeo), `voz-tts-local` (Chatterbox en dos sesiones), `estudio-manga` (pipeline de manga), `estudio-local-qa` (orquestador y QA) y `audio-local` (SFX y música). |
+| `.opencode/agent/qa-local.md` | Subagente de solo lectura para tests, lint y QA de renders; devuelve un informe breve sin editar archivos ni arrancar modelos. |
 | `.opencode/PLAN_MEJORAS.md` | Plan completo de mejoras del agente (fases 1–3) para no perderlo entre sesiones. |
 | `video-vision/` | Servidor MCP audiovisual, configuración de ejemplo, dependencias de audio y pruebas. |
 | `qwen4-lab/` | Arranque de `llama-server`, proxy local, chat/agente de laboratorio, benchmarks y ajuste de rendimiento. |

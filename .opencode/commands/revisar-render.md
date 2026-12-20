@@ -5,6 +5,9 @@ argument-hint: "ruta/borrador.mp4 [guion.json o historia.json]"
 
 Revisa el render indicado en estos argumentos: $ARGUMENTS.
 
+Carga las skills `video-perception` (MCP `video-vision`) y `estudio-local-qa`
+(orquestador y QA) antes de empezar.
+
 Flujo obligatorio:
 1. Toma la primera ruta `.mp4` o vídeo local explícita. Si falta, pregunta al usuario; no busques vídeos recursivamente.
 2. Si se proporciona un guion, historia o timeline, usa ese texto solo para comparar contenido esperado y marcas temporales.

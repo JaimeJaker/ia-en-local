@@ -5,7 +5,10 @@ argument-hint: "ruta del vídeo [pregunta]"
 
 Analiza el vídeo local indicado en estos argumentos: $ARGUMENTS.
 
-Usa exclusivamente el MCP local `video-vision` y el modelo actualmente seleccionado en OpenCode. No uses servicios externos, otras interfaces, ni comandos de shell para procesar el archivo.
+Carga primero la skill `video-perception` y usa exclusivamente el MCP local
+`video-vision` y el modelo actualmente seleccionado en OpenCode. No uses
+servicios externos, otras interfaces, ni comandos de shell para procesar el
+archivo.
 
 Procedimiento:
 1. Identifica una ruta de vídeo explícita. Si falta o hay ambigüedad, pregunta al usuario; no rastrees directorios.

@@ -10,6 +10,9 @@ puente solo copia el audio y las fotos a `estudio-remotion/public/jobs/<job>/`.
 
 Datos indicados: $ARGUMENTS.
 
+Carga las skills `voz-tts-local` (fase de audio en dos sesiones),
+`audio-local` (SFX/música) y `estudio-local-qa` (borrador y QA).
+
 Interpreta los datos así:
 - El primer argumento es la ruta de entrada: `historia.json` (estudio-video) o
   `build/timeline.json` (`local-timeline/v1`, estudio-manga). Si no hay ruta o

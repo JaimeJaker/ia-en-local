@@ -1,7 +1,7 @@
 # Plan de mejoras del agente local (OpenCode + Qwen4)
 
 Fecha: 19-12-2026
-Estado: **Fase 1 implementada**; Fases 2 y 3 pendientes (opcionales).
+Estado: **Fases 1 y 2 implementadas**; Fase 3 pendiente (opcional).
 
 Este archivo guarda el plan completo para que no se pierda aunque se cierre la
 sesión. Está versionado en Git dentro de `.opencode\`.
@@ -65,22 +65,40 @@ Documentación actualizada: `AGENTS.md`, `README.md`, `FLUJO_USUARIO.md`.
 Pruebas: revisión de frontmatter/UTF-8 de los `.md` nuevos, tests existentes y
 `ruff` (no hay cambios de código funcional).
 
-## Fase 2 — Subagente y pulido de comandos (pendiente)
+## Fase 2 — Subagente y pulido de comandos (implementada, salvo permisos)
 
 7. **Subagente `qa-local`** de solo lectura: ejecuta tests offline, `ruff` y QA
    de vídeo y devuelve un informe, para no ensuciar el contexto principal.
-   - Verificar antes la ruta y el formato de agentes de la versión instalada
-     de OpenCode (la documentación web está bloqueada por la lista blanca).
-8. Revisar los 8 comandos actuales para que enlacen a las skills nuevas y no
-   dupliquen instrucciones.
-9. **Permisos** (lo aplica el usuario a mano en `opencode.jsonc` y
-   `opencode.v2.jsonc`, y en la config global si se quiere): permitir sin
-   preguntar los comandos de solo lectura:
-   - `*python.exe *estudio_local.py diagnose*`
-   - `*python.exe *estudio_local.py status-runtime*`
-   - `*python.exe *estudio_local.py validate*`
-   - `*python.exe *estudio_local.py status*`
-   - `*python.exe -m unittest*` (tests offline; nunca cargan pesos)
+   - Archivo: `.opencode\agent\qa-local.md` (OpenCode V2 lo descubre con el
+     patrón `{agent,agents}/**/*.md`; verificado con
+     `opencode-cli.exe debug agents`).
+   - Permisos del subagente: lectura/glob/grep permitidos; `edit`, `write`,
+     `webfetch`, `websearch` y anidar subagentes denegados; `shell` pide
+     confirmación salvo tests, `ruff`, `git status/diff/log`, lectura y
+     comandos de solo lectura de `estudio_local.py`.
+   - No arranca ni detiene modelos, no renderiza y no lanza el pipeline `run`.
+8. **Comandos revisados**: `crear-manga`, `revisar-render`, `watch-video`,
+   `crear-video-remotion`, `mi-video-remotion`, `animacion-2d-remotion` y
+   `sfx-remotion` ahora cargan la skill correspondiente (`estudio-manga`,
+   `video-perception`, `estudio-local-qa`, `voz-tts-local`, `audio-local`) sin
+   duplicar las instrucciones largas.
+9. **Permisos de solo lectura (pendiente: los aplica el usuario a mano)** en
+   `opencode.jsonc` y `opencode.v2.jsonc`, dentro de `permissions` y **fuera**
+   del bloque generado `// INICIO reglas_navegacion_qwen`:
+
+   ```jsonc
+   { "action": "shell", "resource": "*python.exe *estudio_local.py diagnose*", "effect": "allow" },
+   { "action": "shell", "resource": "*python.exe *estudio_local.py status-runtime*", "effect": "allow" },
+   { "action": "shell", "resource": "*python.exe *estudio_local.py validate*", "effect": "allow" },
+   { "action": "shell", "resource": "*python.exe *estudio_local.py status*", "effect": "allow" },
+   { "action": "shell", "resource": "*python.exe -m unittest*", "effect": "allow" },
+   { "action": "shell", "resource": "*python -B -m unittest*", "effect": "allow" },
+   { "action": "shell", "resource": "*ruff* check*", "effect": "allow" }
+   ```
+
+   Nota: el agente no puede editar esas configuraciones por la regla `edit:
+   deny`; es intencionado. El subagente `qa-local` ya trae sus propios permisos
+   y funciona sin tocar la configuración global.
 
 ## Fase 3 — MCP nuevo (opcional, más trabajo)
 

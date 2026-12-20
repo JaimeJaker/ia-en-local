@@ -5,6 +5,10 @@ argument-hint: "ruta/proyecto [opcional: desde-hasta]"
 
 Orquesta el proyecto de manga indicado: $ARGUMENTS.
 
+Carga primero la skill `estudio-manga` y sigue su pipeline. Si el proyecto
+incluye `sfx` o `musica`, consulta también la skill `audio-local`; para la voz,
+la skill `voz-tts-local` (el audio lo genera el usuario con Qwen cerrado).
+
 Flujo:
 1. Identifica una carpeta de proyecto explícita que contenga `proyecto.json`. No elijas carpetas por exploración recursiva.
 2. Confirma que existen `paneles.json`, `hojas/` y `build/paneles_meta.json` cuando corresponda.

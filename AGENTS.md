@@ -20,6 +20,8 @@ externos, Remotion Lambda, Edge TTS ni descargas automáticas de modelos.
 - Skills de proyecto en `.opencode\skills\`: `video-perception`,
   `voz-tts-local`, `estudio-manga`, `estudio-local-qa` y `audio-local`; skills
   oficiales de Remotion en `estudio-remotion\.agents\skills\`.
+- Subagente de solo lectura `qa-local` en `.opencode\agent\qa-local.md` para
+  tests, lint y QA de renders; no edita archivos ni arranca modelos.
 - Plan de mejoras del agente (fases 1–3): `.opencode\PLAN_MEJORAS.md`.
 
 ## Code mode / ejecución de herramientas

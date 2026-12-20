@@ -8,8 +8,10 @@ en estos argumentos: $ARGUMENTS.
 
 Trabaja en el proyecto existente `F:\IA en local\estudio-remotion` (Remotion
 4.0.550, React 19, TypeScript estricto, Chrome Headless Shell local y skills en
-`.agents/skills/`). No uses generadores de vídeo por IA, Remotion Lambda ni
-servicios externos. No instales paquetes npm nuevos.
+`.agents/skills/`). Carga además la skill `voz-tts-local` para la fase de audio,
+`audio-local` para SFX/música y `estudio-local-qa` para el QA del borrador. No
+uses generadores de vídeo por IA, Remotion Lambda ni servicios externos. No
+instales paquetes npm nuevos.
 
 ## 1 · Leer el brief
 

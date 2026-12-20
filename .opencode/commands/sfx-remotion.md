@@ -6,9 +6,10 @@ argument-hint: "slug o ruta del proyecto [momentos/segundos o 'proponer']"
 Añade efectos de sonido (y, si procede, música de fondo) a la composición
 Remotion indicada en estos argumentos: $ARGUMENTS.
 
-Trabaja en local, sin descargas ni servicios externos. No uses URLs externas de
-audio y no instales paquetes npm nuevos. No modifiques `Prueba`, `Historia`,
-`Timeline` ni `puente.py`.
+Carga primero la skill `audio-local` y usa sus catálogos y volúmenes. Trabaja en
+local, sin descargas ni servicios externos. No uses URLs externas de audio y no
+instales paquetes npm nuevos. No modifiques `Prueba`, `Historia`, `Timeline` ni
+`puente.py`.
 
 ## 1 · Localizar el proyecto y la composición
 

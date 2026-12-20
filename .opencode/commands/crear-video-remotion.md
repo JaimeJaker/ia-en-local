@@ -5,6 +5,9 @@ argument-hint: "ruta/historia.json o ruta/build/timeline.json [--escala 0.5]"
 
 Crea y renderiza el vídeo Remotion indicado en estos argumentos: $ARGUMENTS.
 
+Carga la skill `estudio-local-qa` para el QA del borrador; si el JSON incluye
+`sfx` o `musica`, consulta también `audio-local`.
+
 Flujo:
 1. Identifica una fuente explícita: `historia.json` (estudio-video) o `build/timeline.json` (estudio-manga). Si falta, pide la ruta; no busques recursivamente.
 2. Si es `historia.json`, comprueba tipos de bloque válidos (`titulo`, `capas`, `dos_paneles`, `tarjetas`, `checks`, `cierre`, `linea_tiempo`, `codigo`, `grafica`, `diagrama`), `inicio` creciente y cues (`en`, `etiquetas_en`, `nota_en`) dentro de su bloque.
