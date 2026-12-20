@@ -1,7 +1,8 @@
 # Plan de mejoras del agente local (OpenCode + Qwen4)
 
 Fecha: 19-12-2026
-Estado: **Fases 1 y 2 implementadas**; Fase 3 pendiente (opcional).
+Estado: **Fases 1–3 implementadas**; la Fase 3 requiere añadir el MCP nuevo
+a la configuración a mano.
 
 Este archivo guarda el plan completo para que no se pierda aunque se cierre la
 sesión. Está versionado en Git dentro de `.opencode\`.
@@ -100,15 +101,38 @@ Pruebas: revisión de frontmatter/UTF-8 de los `.md` nuevos, tests existentes y
    deny`; es intencionado. El subagente `qa-local` ya trae sus propios permisos
    y funciona sin tocar la configuración global.
 
-## Fase 3 — MCP nuevo (opcional, más trabajo)
+## Fase 3 — MCP `estudio-local` (implementada; configuración pendiente del usuario)
 
 10. **Servidor MCP `estudio-local`**: expone como tools estructuradas
     `diagnose`, `validate`, `status`, `qa` y `ocr` de `estudio_local.py`.
-    - Solo lectura: no arranca ni detiene modelos, no renderiza.
+    - Solo lectura: no arranca ni detiene modelos, no renderiza ni ejecuta el
+      pipeline `run`. `qa` con `revision_visual=true` guarda informe y hojas de
+      contacto como el comando CLI equivalente.
     - Ventaja: Qwen llama a la tool sin pasar por `shell` y sin confirmaciones.
-    - Requiere código, tests, sumar el servidor a los dos `opencode.jsonc` y
-      documentar sus tools. Añadir solo si tras la Fase 1 se nota que Qwen
-      tropieza con el formato de la CLI.
+    - Archivos: `estudio-local-mcp\estudio_local_mcp_server.py` (JSON-RPC 2.0
+      por stdin/stdout), `estudio-local-mcp\run_mcp.ps1` (usa
+      `venv_video_vision` o `python` y exporta `VIDEO_FFMPEG`/`VIDEO_FFPROBE`),
+      `estudio-local-mcp\README.md` y
+      `estudio-local-mcp\tests\test_estudio_local_mcp_server.py`.
+    - Se extrajo `resolve_manifest_path` a `compartido\workflow.py` y
+      `estudio_local.py` lo reutiliza (sin cambiar su comportamiento CLI).
+    - Pruebas: tests del MCP (protocolo, catálogo, validación de argumentos,
+      `revision_visual`) y de `test_compartido.py`; `ruff check .` limpio.
+    - **Pendiente del usuario**: añadir dentro de `mcp.servers` en
+      `opencode.jsonc` y `opencode.v2.jsonc` (el agente no puede editarlos):
+
+      ```jsonc
+      "estudio-local": {
+        "type": "local",
+        "cwd": ".",
+        "command": ["powershell.exe", "-NoProfile", "-ExecutionPolicy", "Bypass", "-File", "estudio-local-mcp/run_mcp.ps1"],
+        "protocol": "legacy",
+        "codemode": false
+      }
+      ```
+
+      Tools resultantes: `estudio-local_diagnose`, `estudio-local_validate`,
+      `estudio-local_status`, `estudio-local_qa` y `estudio-local_ocr`.
 11. No se recomiendan plugins npm nuevos: requieren permiso, añaden
     dependencias y mantenimiento; con MCP y skills es suficiente.
 

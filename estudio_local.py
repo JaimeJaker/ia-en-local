@@ -29,6 +29,7 @@ from compartido.workflow import (
     create_manifest,
     inspect_artifacts,
     load_manifest,
+    resolve_manifest_path,
     save_manifest,
     update_stage,
 )
@@ -66,12 +67,7 @@ def command_init(args: argparse.Namespace) -> int:
 
 
 def _manifest_path(value: str | Path) -> Path:
-    route = Path(value).expanduser()
-    if route.exists() and route.is_dir():
-        route = route / MANIFEST_NAME
-    elif not route.exists() and route.suffix.lower() != ".json":
-        route = route / MANIFEST_NAME
-    return route.resolve()
+    return resolve_manifest_path(value)
 
 
 def command_validate(args: argparse.Namespace) -> int:

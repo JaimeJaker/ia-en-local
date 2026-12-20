@@ -57,6 +57,32 @@ python "F:\IA en local\estudio_local.py" run "<manifiesto o carpeta>" --type man
 - `ocr`: Tesseract local opcional; el idioma debe estar instalado (`spa`,
   `spa+eng`...). Puede contener errores; no sustituye a mirar la imagen.
 
+## MCP `estudio-local`
+
+Si la configuración lo tiene activado, usa directamente estas tools MCP de
+solo lectura sin pasar por `shell`:
+
+- `estudio-local_diagnose`: `diagnose` (FFmpeg/FFprobe, GPU, procesos, disco y
+  Tesseract). No admite argumentos.
+- `estudio-local_validate`: `{"path": "<manifiesto o carpeta>"}`. Valida
+  `proyecto.local.json` y devuelve el manifiesto.
+- `estudio-local_status`: `{"path": "<manifiesto o carpeta>"}`. Devuelve `ok`,
+  etapas y vigencia de artefactos. Un artefacto ausente/cambiado o una etapa
+  fallida no es error de la tool: `ok: false`.
+- `estudio-local_qa`: `{"path": "<video.mp4>"}` y opcionalmente `width`,
+  `height`, `fps`, `no_audio`, `deep`, `black_min`, `freeze_min`,
+  `silence_min`, `revision_visual`, `sin_mcp`. Un QA con hallazgos devuelve
+  `passed: false`, no `isError`. Con `revision_visual=true` guarda informe y
+  hojas de contacto como `--revision-visual`.
+- `estudio-local_ocr`: `{"path": "<imagen>"}` y `language` opcional (`spa`).
+  Admite PNG/JPG/JPEG/BMP/TIF/TIFF/WEBP; no vídeos (para vídeo usa el MCP
+  `video-vision`).
+
+No existen tools MCP para `run`, `init`, `stage`, `artifact-add` ni
+`qa-project` completos: esas operaciones escriben o renderizan y siguen por CLI
+con confirmación. El bloque de configuración y el lanzador están en
+`estudio-local-mcp/README.md`.
+
 ## Reglas
 
 - No uses servicios externos ni envíes medios fuera del equipo.

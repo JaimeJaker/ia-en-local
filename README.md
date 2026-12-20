@@ -88,16 +88,36 @@ Las pruebas aisladas de estas utilidades se ejecutan con:
 python -B -m unittest -v test_compartido.py
 ```
 
+## MCP `estudio-local`
+
+`estudio-local-mcp/` es un servidor MCP local de **solo lectura** que expone
+como tools las operaciones de `estudio_local.py`: `diagnose`, `validate`,
+`status`, `qa` (con `deep`, `no_audio`, `width`, `height`, `fps`,
+`revision_visual` y `sin_mcp` opcionales) y `ocr`. No arranca ni detiene
+modelos, no renderiza ni ejecuta el pipeline `run`. Qwen las invoca sin pasar
+por `shell`; OpenCode las prefija como `estudio-local_diagnose`,
+`estudio-local_validate`, `estudio-local_status`, `estudio-local_qa` y
+`estudio-local_ocr`.
+
+El bloque para activarlo en `opencode.jsonc` y `opencode.v2.jsonc` (dentro de
+`mcp.servers`) es el que figura en `estudio-local-mcp/README.md`; el agente no
+edita esas configuraciones. Pruebas offline:
+
+```powershell
+python -B -m unittest -v estudio-local-mcp\tests\test_estudio_local_mcp_server.py
+```
+
 ## Contenido del proyecto
 
 | Ruta | Función |
 |---|---|
-| `opencode.jsonc` | Configuración activa de OpenCode V2: modelo predeterminado `local/qwen4` y MCP local `video-vision`. |
+| `opencode.jsonc` | Configuración activa de OpenCode V2: modelo predeterminado `local/qwen4`, MCP local `video-vision` y `estudio-local` (si se añade a mano). |
 | `.opencode/commands/` | Comandos `/watch-video`, `/setup-video-vision`, `/revisar-render`, `/crear-manga`, `/crear-voz`, `/estado-proyecto`, `/crear-video-remotion`, `/mi-video-remotion`, `/animacion-2d-remotion` y `/sfx-remotion`. |
 | `.opencode/skills/` | Skills de proyecto: `video-perception` (análisis de vídeo), `voz-tts-local` (Chatterbox en dos sesiones), `estudio-manga` (pipeline de manga), `estudio-local-qa` (orquestador y QA) y `audio-local` (SFX y música). |
 | `.opencode/agent/qa-local.md` | Subagente de solo lectura para tests, lint y QA de renders; devuelve un informe breve sin editar archivos ni arrancar modelos. |
 | `.opencode/PLAN_MEJORAS.md` | Plan completo de mejoras del agente (fases 1–3) para no perderlo entre sesiones. |
 | `video-vision/` | Servidor MCP audiovisual, configuración de ejemplo, dependencias de audio y pruebas. |
+| `estudio-local-mcp/` | Servidor MCP local de solo lectura para `diagnose`, `validate`, `status`, `qa` y `ocr`, con lanzador y pruebas. |
 | `qwen4-lab/` | Arranque de `llama-server`, proxy local, chat/agente de laboratorio, benchmarks y ajuste de rendimiento. |
 | `estudio-remotion/` | Proyecto Remotion (React + TypeScript) con Chrome Headless Shell y skills oficiales para crear vídeos desde OpenCode. |
 | `sfx-locales/` | Biblioteca local de 69 SFX WAV (CC0 y demos de Remotion) con catálogo y componente para Remotion. |

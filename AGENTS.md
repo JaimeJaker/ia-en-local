@@ -22,6 +22,10 @@ externos, Remotion Lambda, Edge TTS ni descargas automáticas de modelos.
   oficiales de Remotion en `estudio-remotion\.agents\skills\`.
 - Subagente de solo lectura `qa-local` en `.opencode\agent\qa-local.md` para
   tests, lint y QA de renders; no edita archivos ni arranca modelos.
+- MCP local `estudio-local` en `estudio-local-mcp\` (tools `diagnose`,
+  `validate`, `status`, `qa` y `ocr` de solo lectura; no arranca modelos ni
+  renderiza). Su bloque en `opencode.jsonc`/`opencode.v2.jsonc` lo añade el
+  usuario a mano.
 - Plan de mejoras del agente (fases 1–3): `.opencode\PLAN_MEJORAS.md`.
 
 ## Code mode / ejecución de herramientas

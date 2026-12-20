@@ -14,6 +14,16 @@ from typing import Any, Iterable
 MANIFEST_NAME = "proyecto.local.json"
 
 
+def resolve_manifest_path(value: str | Path) -> Path:
+    """Resuelve un manifiesto o la carpeta de proyecto que lo contiene."""
+    route = Path(value).expanduser()
+    if route.exists() and route.is_dir():
+        route = route / MANIFEST_NAME
+    elif not route.exists() and route.suffix.lower() != ".json":
+        route = route / MANIFEST_NAME
+    return route.resolve()
+
+
 def now_iso() -> str:
     return datetime.now(timezone.utc).isoformat(timespec="seconds")
 
