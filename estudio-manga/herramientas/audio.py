@@ -33,6 +33,17 @@ from compartido.alineacion import alinear_texto
 from compartido.workflow import validate_timeline
 
 SR = 48000
+FILTRO_VOZ_DEFECTO = "deesser=i=0.55:m=0.5:f=0.5"
+
+
+def filtro_voz(cfg):
+    """Filtro FFmpeg para suavizar sibilancias/picos agudos de la voz local."""
+    if not cfg.get("limpiar_voz", True):
+        return ""
+    personalizado = cfg.get("filtro_voz")
+    if isinstance(personalizado, str) and personalizado.strip():
+        return personalizado.strip()
+    return FILTRO_VOZ_DEFECTO
 
 
 def timeline_version(titulo, cierre, total, modo, lineas, sample_rate):
@@ -61,10 +72,13 @@ def timeline_version(titulo, cierre, total, modo, lineas, sample_rate):
     return timeline
 
 
-def convertir_wav(origen, destino):
-    """Convierte cualquier audio a WAV 48 kHz mono s16."""
-    correr_ffmpeg(["-i", origen, "-ar", str(SR), "-ac", "1",
-                   "-c:a", "pcm_s16le", destino], "convertir audio")
+def convertir_wav(origen, destino, filtro=None):
+    """Convierte cualquier audio a WAV 48 kHz mono s16, con limpieza opcional."""
+    args = ["-i", origen]
+    if filtro:
+        args += ["-af", filtro]
+    args += ["-ar", str(SR), "-ac", "1", "-c:a", "pcm_s16le", destino]
+    correr_ffmpeg(args, "convertir audio")
 
 
 def leer_frames(ruta):
@@ -144,6 +158,14 @@ def modo_lineas(cfg, d, guion, forzar_reconvertir=False):
         raise SystemExit("titulo_dur y cierre_dur deben ser duraciones finitas no negativas.")
 
     chunks, cursor, tl = [], titulo, []
+    filtro = filtro_voz(cfg)
+    marca = os.path.join(d["voice"], ".filtro_voz")
+    try:
+        with open(marca, encoding="utf-8") as handle:
+            filtro_previo = handle.read().strip()
+    except OSError:
+        filtro_previo = None
+    filtro_cambio = filtro_previo != filtro
     for ln in lineas:
         try:
             pausa = float(ln.get("pausa", cfg["pausa_defecto"]))
@@ -159,6 +181,7 @@ def modo_lineas(cfg, d, guion, forzar_reconvertir=False):
         wav = os.path.join(d["voice"], ln["id"] + ".wav")
         necesita_convertir = (
             forzar_reconvertir
+            or filtro_cambio
             or not (os.path.exists(wav) and os.path.getsize(wav) > 500)
             or (
                 os.path.abspath(origen) != os.path.abspath(wav)
@@ -166,7 +189,12 @@ def modo_lineas(cfg, d, guion, forzar_reconvertir=False):
             )
         )
         if necesita_convertir:
-            convertir_wav(origen, wav)
+            if os.path.abspath(origen) == os.path.abspath(wav) and filtro:
+                temporal = wav + ".limpieza.wav"
+                convertir_wav(origen, temporal, filtro)
+                os.replace(temporal, wav)
+            else:
+                convertir_wav(origen, wav, filtro)
         frames, n = leer_frames(wav)
         if cfg.get("recortar_silencios", True):
             recortado = recortar_silencio(frames)
@@ -186,6 +214,9 @@ def modo_lineas(cfg, d, guion, forzar_reconvertir=False):
         if ln.get("rotulo"):
             item["rotulo"] = ln["rotulo"]
         tl.append(item)
+
+    with open(marca, "w", encoding="utf-8") as handle:
+        handle.write(filtro)
 
     total = cursor + cierre
     wav_out = os.path.join(d["voice"], "narracion.wav")
@@ -224,7 +255,7 @@ def modo_narracion(cfg, d, guion):
 
     with tempfile.TemporaryDirectory(prefix="manga_audio_") as tmp:
         wav = os.path.join(tmp, "narracion48.wav")
-        convertir_wav(origen, wav)
+        convertir_wav(origen, wav, filtro_voz(cfg))
         frames, n = leer_frames(wav)
         dur_audio = n / SR
         titulo, cierre = float(cfg["titulo_dur"]), float(cfg["cierre_dur"])

@@ -13,6 +13,7 @@ Uso:
     python render.py --proyecto "D:\\videos\\Player 12" --burn        # final
 """
 import argparse
+import copy
 import hashlib
 import json
 import math
@@ -38,7 +39,6 @@ from compartido.qa import check_video
 from compartido.revision_visual import revisar_visual
 from compartido.workflow import make_render_report, validate_timeline
 
-PRESETS = [(100, 0), (-100, 0), (0, 80), (0, -80), (60, 45), (-60, -45)]
 _FILE_FINGERPRINTS = {}
 REPO_ROOT = Path(__file__).resolve().parents[2]
 SFX_DIR = REPO_ROOT / "sfx-locales" / "wav"
@@ -343,20 +343,26 @@ def construir_grafo_audio(musica, sfx, total):
     return cadenas, entradas, mezclas
 
 
-def _render_signature(shot, idx, src, fg_src, meta, W, H, fg_ancho, fps, cfg):
-    sources = {"background": _file_fingerprint(src)}
-    if os.path.abspath(fg_src) != os.path.abspath(src):
-        sources["foreground"] = _file_fingerprint(fg_src)
+def _ids_shot(shot):
+    if shot.get("paneles"):
+        return list(shot["paneles"])
+    return [shot["panel"]]
+
+
+def _render_signature(shot, idx, fuentes, meta, W, H, fg_ancho, fps, cfg):
+    sources = {}
+    for etiqueta, ruta in sorted(fuentes.items()):
+        sources[etiqueta] = _file_fingerprint(ruta)
     payload = {
         "shot": shot,
         "index": idx,
         "sources": sources,
-        "panel_meta": meta.get(shot["panel"]),
+        "panel_meta": {pid: meta.get(pid) for pid in _ids_shot(shot)},
         "dimensions": [W, H, fg_ancho],
         "fps": fps,
         "crf": cfg["crf"],
         "preset": cfg["preset"],
-        "render_revision": 2,
+        "render_revision": 3,
     }
     return hashlib.sha256(json.dumps(payload, sort_keys=True, ensure_ascii=False).encode("utf-8")).hexdigest()
 
@@ -368,25 +374,59 @@ def _write_cache_signature(path, signature):
     os.replace(temporary, path)
 
 
+MODOS_MOVIMIENTO = (
+    "zoom_in", "zoom_out", "pan_der", "pan_izq",
+    "pan_abajo", "pan_arriba", "diag_ab", "diag_ba",
+)
+
+
 def kb_params(pid, idx, meta, H):
+    """Elige un movimiento de cámara determinista para el panel."""
+    h = int(hashlib.md5(f"{pid}|{idx}".encode("utf-8")).hexdigest(), 16)
+    if pid.startswith("_"):
+        modo = "zoom_in" if h % 2 == 0 else "zoom_out"
+        return {"modo": modo, "seed": h}
     datos = meta.get(pid) if isinstance(meta, dict) else None
     if isinstance(datos, dict) and datos.get("encuadre") == "contain":
-        h = int(hashlib.md5(pid.encode()).hexdigest(), 16)
-        pan = max(3, round(H * 0.012))
-        sx = 1 if h % 2 == 0 else -1
-        sy = 1 if (h // 2) % 2 == 0 else -1
-        return sx * pan, sy * max(2, pan // 2), (1.0, 1.02, 1.04)[h % 3]
-    if pid.startswith("_"):
-        h = int(hashlib.md5(pid.encode()).hexdigest(), 16)
-        sx = 1 if h % 2 == 0 else -1
-        sy = 1 if (h // 2) % 2 == 0 else -1
-        return sx * max(3, round(H * 0.012)), sy * max(2, round(H * 0.008)), 1.03
-    h = int(hashlib.md5(pid.encode()).hexdigest(), 16)
-    ax, ay = PRESETS[h % len(PRESETS)]
-    zoom = (1.02, 1.05, 1.08)[h % 3]
-    if meta[pid]["pan"] > 0:
-        ax, ay = 0, min(ay or 80, max(20, meta[pid]["pan"] // 4))
-    return ax, ay, zoom
+        return {"modo": MODOS_MOVIMIENTO[h % len(MODOS_MOVIMIENTO)], "seed": h}
+    if isinstance(datos, dict) and datos.get("pan", 0) > 0:
+        return {"modo": "pan_abajo" if h % 2 == 0 else "pan_arriba", "seed": h}
+    return {"modo": MODOS_MOVIMIENTO[h % len(MODOS_MOVIMIENTO)], "seed": h}
+
+
+def _expresion_zoompan(modo, n, zoom_max=0.065):
+    denom = max(1, n - 1)
+    p = f"(on/{denom})"
+    cx = "(iw-iw/zoom)/2"
+    cy = "(ih-ih/zoom)/2"
+    z_fijo = f"{1 + zoom_max * 0.9:.4f}"
+    if modo == "zoom_in":
+        return f"1+{zoom_max:.4f}*{p}", cx, cy
+    if modo == "zoom_out":
+        return f"1+{zoom_max:.4f}*(1-{p})", cx, cy
+    if modo == "pan_der":
+        return z_fijo, f"(iw-iw/zoom)*{p}", cy
+    if modo == "pan_izq":
+        return z_fijo, f"(iw-iw/zoom)*(1-{p})", cy
+    if modo == "pan_abajo":
+        return z_fijo, cx, f"(ih-ih/zoom)*{p}"
+    if modo == "pan_arriba":
+        return z_fijo, cx, f"(ih-ih/zoom)*(1-{p})"
+    if modo == "diag_ab":
+        return z_fijo, f"(iw-iw/zoom)*{p}", f"(ih-ih/zoom)*{p}"
+    if modo == "diag_ba":
+        return z_fijo, f"(iw-iw/zoom)*(1-{p})", f"(ih-ih/zoom)*{p}"
+    return f"1+{zoom_max:.4f}*{p}", cx, cy
+
+
+def resolver_panel(pid, meta):
+    """Aplica la sustitución de un panel sin arte por su vecino útil."""
+    datos = meta.get(pid) if isinstance(meta, dict) else None
+    if isinstance(datos, dict) and datos.get("util") is False:
+        sustituto = datos.get("sustituto")
+        if isinstance(sustituto, str) and sustituto in meta:
+            return sustituto
+    return pid
 
 
 def build_shots(timeline, meta):
@@ -422,49 +462,184 @@ def build_shots(timeline, meta):
         if (not isinstance(ids, list) or not 1 <= len(ids) <= 4
                 or any(not isinstance(pid, str) or not pid for pid in ids)):
             raise SystemExit(f"La línea {ln.get('id', i + 1)} debe referenciar entre 1 y 4 paneles.")
-        rotulo = normalizar_rotulo(ln.get("rotulo"))
-        n = len(ids)
-        span = end - start
-        for k, pid in enumerate(ids):
+        for pid in ids:
             if pid not in meta:
                 raise SystemExit(f"Panel inexistente {pid} en {ln['id']}")
-            s = start + k * span / n
-            e = start + (k + 1) * span / n
-            if k == n - 1:
-                if i + 1 < len(lineas):
-                    next_line = lineas[i + 1]
-                    if not isinstance(next_line, dict):
-                        raise SystemExit(f"La línea {i + 2} de la timeline no es un objeto.")
-                    try:
-                        e = float(next_line["inicio"])
-                    except (KeyError, TypeError, ValueError):
-                        raise SystemExit(
-                            f"La línea {next_line.get('id', i + 2)} no tiene inicio válido."
-                        )
-                else:
-                    e = total - cierre
-            shot = {"panel": pid, "start": round(s, 3), "end": round(e, 3)}
+        resueltos = []
+        for pid in ids:
+            real = resolver_panel(pid, meta)
+            if real not in meta:
+                real = pid
+            if real not in resueltos:
+                resueltos.append(real)
+        if not resueltos:
+            raise SystemExit(f"La línea {ln['id']} no tiene paneles utilizables.")
+
+        rotulo = normalizar_rotulo(ln.get("rotulo"))
+        if i + 1 < len(lineas):
+            next_line = lineas[i + 1]
+            if not isinstance(next_line, dict):
+                raise SystemExit(f"La línea {i + 2} de la timeline no es un objeto.")
+            try:
+                fin_extendido = float(next_line["inicio"])
+            except (KeyError, TypeError, ValueError):
+                raise SystemExit(
+                    f"La línea {next_line.get('id', i + 2)} no tiene inicio válido."
+                )
+        else:
+            fin_extendido = total - cierre
+
+        if len(resueltos) >= 2:
+            shot = {"paneles": resueltos, "start": round(start, 3),
+                    "end": round(fin_extendido, 3)}
             if rotulo:
                 shot["rotulo"] = rotulo
             shots.append(shot)
+        else:
+            pid = resueltos[0]
+            datos = meta.get(pid) if isinstance(meta, dict) else None
+            partes = datos.get("partes") if isinstance(datos, dict) else None
+            if (not isinstance(partes, list) or not partes
+                    or any(parte not in meta for parte in partes)):
+                partes = [pid]
+            n = len(partes)
+            span = end - start
+            for k, parte in enumerate(partes):
+                s = start + k * span / n
+                e = start + (k + 1) * span / n
+                if k == n - 1:
+                    e = fin_extendido
+                shot = {"panel": parte, "start": round(s, 3), "end": round(e, 3)}
+                if rotulo:
+                    shot["rotulo"] = rotulo
+                shots.append(shot)
         previous_end = end
     if cierre > 0:
         shots.append({"panel": "_cierre", "start": total - cierre, "end": total})
     return shots
 
 
+def _resize_cover(im, w, h):
+    escala = max(w / im.width, h / im.height)
+    grande = im.resize((max(w, round(im.width * escala)),
+                        max(h, round(im.height * escala))),
+                       Image.Resampling.LANCZOS)
+    x = (grande.width - w) // 2
+    y = (grande.height - h) // 2
+    return grande.crop((x, y, x + w, y + h))
+
+
+def _dimensiones_fg(pid, meta, W, cfg, fg_ancho, alto_fg):
+    ancho_proyecto = float(cfg.get("ancho") or W)
+    escala = W / ancho_proyecto
+    datos = meta.get(pid) if isinstance(meta, dict) else None
+    if not pid.startswith("_") and isinstance(datos, dict):
+        fg_w = datos.get("fg_w")
+        fg_h = datos.get("fg_h")
+        if isinstance(fg_w, (int, float)) and fg_w > 0:
+            if isinstance(fg_h, (int, float)) and fg_h > 0:
+                return float(fg_w) * escala, float(fg_h) * escala
+            return float(fg_w) * escala, float(fg_w) * escala * alto_fg
+    if not pid.startswith("_"):
+        fg_w = float(fg_ancho)
+        return fg_w * escala, fg_w * escala * alto_fg
+    return float(W), float(W) * alto_fg
+
+
+def _crear_base(pid, d, meta, W, H, fg_ancho, cfg, destino, solo_fondo=False, ss=2):
+    if Image is None:
+        raise SystemExit("Pillow es necesario para componer los planos del render.")
+    TW, TH = W * ss, H * ss
+    with Image.open(os.path.join(d["bg"], pid + ".png")) as fondo_img:
+        base = _resize_cover(fondo_img.convert("RGB"), TW, TH)
+    if not solo_fondo and not pid.startswith("_"):
+        fg_path = os.path.join(d["fg"], pid + ".png")
+        with Image.open(fg_path) as fg_img:
+            fg = fg_img.convert("RGB")
+            disp_w, disp_h = _dimensiones_fg(
+                pid, meta, W, cfg, fg_ancho, fg.height / max(1, fg.width))
+            disp_w = max(2, round(disp_w * ss))
+            disp_h = max(2, round(disp_h * ss))
+            if disp_w != fg.width or disp_h != fg.height:
+                fg = fg.resize((disp_w, disp_h), Image.Resampling.LANCZOS)
+            base.paste(fg, ((TW - disp_w) // 2, (TH - disp_h) // 2))
+    base.save(destino)
+    return destino
+
+
+def _crear_tile(pid, d, cw, ch, destino, ss=2):
+    if Image is None:
+        raise SystemExit("Pillow es necesario para componer los collages.")
+    CW, CH = cw * ss, ch * ss
+    with Image.open(os.path.join(d["bg"], pid + ".png")) as fondo_img:
+        tile = _resize_cover(fondo_img.convert("RGB"), CW, CH)
+    with Image.open(os.path.join(d["fg"], pid + ".png")) as fg_img:
+        fg = fg_img.convert("RGB")
+    pad = max(4, round(CW * 0.035))
+    caja_w = max(2, CW - 2 * pad)
+    caja_h = max(2, CH - 2 * pad)
+    fg.thumbnail((caja_w, caja_h), Image.Resampling.LANCZOS)
+    tile.paste(fg, ((CW - fg.width) // 2, (CH - fg.height) // 2))
+    radio = max(6, round(CW * 0.022))
+    mascara = Image.new("L", (CW, CH), 0)
+    ImageDraw.Draw(mascara).rounded_rectangle(
+        (0, 0, CW - 1, CH - 1), radius=radio, fill=255)
+    rgba = tile.convert("RGBA")
+    rgba.putalpha(mascara)
+    borde = ImageDraw.Draw(rgba)
+    borde.rounded_rectangle(
+        (1, 1, CW - 2, CH - 2), radius=radio,
+        outline=(255, 255, 255, 90), width=max(1, CW // 320))
+    rgba.save(destino)
+    return destino
+
+
+def _layout_collage(n, W, H):
+    margen_x = round(W * 0.03)
+    margen_y = round(H * 0.055)
+    hueco = round(W * 0.022)
+    if n == 2:
+        cw = (W - 2 * margen_x - hueco) // 2
+        ch = H - 2 * margen_y
+        return [(margen_x, margen_y, cw, ch),
+                (margen_x + cw + hueco, margen_y, cw, ch)]
+    if n == 3:
+        margen_x = round(W * 0.024)
+        cw = (W - 2 * margen_x - 2 * hueco) // 3
+        ch = H - 2 * margen_y
+        return [(margen_x + k * (cw + hueco), margen_y, cw, ch)
+                for k in range(3)]
+    hueco_y = round(H * 0.03)
+    cw = (W - 2 * margen_x - hueco) // 2
+    ch = (H - 2 * margen_y - hueco_y) // 2
+    celdas = []
+    for fila in range(2):
+        for col in range(2):
+            celdas.append((margen_x + col * (cw + hueco),
+                           margen_y + fila * (ch + hueco_y), cw, ch))
+    return celdas[:n]
+
+
 def render_shot(shot, idx, d, meta, W, H, fg_ancho, fps, cfg):
+    paneles = shot.get("paneles")
+    if isinstance(paneles, list) and len(paneles) >= 2:
+        return _render_collage(shot, idx, d, meta, W, H, fg_ancho, fps, cfg)
     pid = shot["panel"]
-    dur = shot["end"] - shot["start"]
-    ax, ay, zoom = kb_params(pid, idx, meta, H)
-    src = os.path.join(d["bg"], pid + ".png")
-    fg_src = src if pid.startswith("_") else os.path.join(d["fg"], pid + ".png")
+    start = float(shot["start"])
+    end = float(shot["end"])
+    dur = max(0.05, end - start)
+    fps = max(1, int(fps))
+    n = max(1, int(round(end * fps)) - int(round(start * fps)))
+    fuentes = {"background": os.path.join(d["bg"], pid + ".png")}
+    if not pid.startswith("_"):
+        fuentes["foreground"] = os.path.join(d["fg"], pid + ".png")
     overlay = None
     if shot.get("rotulo"):
         overlay = crear_overlay_rotulo(
             shot["rotulo"], W, H, os.path.join(d["build"], "overlays"))
+        fuentes["rotulo"] = overlay
     out = os.path.join(d["shots"], f"shot_{idx:03d}.mp4")
-    signature = _render_signature(shot, idx, src, fg_src, meta, W, H, fg_ancho, fps, cfg)
+    signature = _render_signature(shot, idx, fuentes, meta, W, H, fg_ancho, fps, cfg)
     cache_file = out + ".cache.json"
     try:
         with open(cache_file, encoding="utf-8") as handle:
@@ -477,54 +652,138 @@ def render_shot(shot, idx, d, meta, W, H, fg_ancho, fps, cfg):
         os.remove(cache_file)
     except FileNotFoundError:
         pass
-    W2, H2 = 2 * W, 2 * H
-    t = max(dur, 0.1)
-    x0, y0 = (W2 - W) // 2, (H2 - H) // 2
-    escala_render = W / float(cfg.get("ancho") or W)
-    datos = meta.get(pid) if isinstance(meta, dict) else None
-    fg_proyecto = fg_ancho
-    fg_alto_proyecto = None
-    if pid.startswith("_"):
-        fg_proyecto = float(cfg.get("ancho") or W)
-    elif isinstance(datos, dict) and isinstance(datos.get("fg_w"), (int, float)) and datos["fg_w"] > 0:
-        fg_proyecto = float(datos["fg_w"])
-        if isinstance(datos.get("fg_h"), (int, float)) and datos["fg_h"] > 0:
-            fg_alto_proyecto = float(datos["fg_h"])
-    fg_w = max(2, int(round(fg_proyecto * escala_render * zoom)))
-    if not pid.startswith("_") and not (isinstance(datos, dict) and "encuadre" in datos):
-        # Metadatos antiguos (sin encuadre): conserva el tamaño histórico.
-        fg_w = max(2, int(round(2 * fg_proyecto * escala_render * zoom)))
-    if (datos and datos.get("encuadre") == "contain") or pid.startswith("_"):
-        # Movimiento suave dentro del margen libre: el panel nunca se recorta.
-        margen_x = max(0, abs(W - fg_w) // 2)
-        ax = max(-margen_x, min(margen_x, ax))
-        if fg_alto_proyecto:
-            fg_h = fg_w * fg_alto_proyecto / fg_proyecto
-        else:
-            fg_h = fg_w * H / float(W)
-        margen_y = max(0, int(abs(H - fg_h) // 2))
-        ay = max(-margen_y, min(margen_y, ay))
-    ex = f"{x0}{ax:+d}*(2*t/{t:.3f}-1)"
-    ey = f"{y0}{ay:+d}*(2*t/{t:.3f}-1)"
-    salida_crop = "[v]" if overlay is None else "[v0]"
+    base_png = os.path.join(d["shots"], f"shot_{idx:03d}_base.png")
+    _crear_base(pid, d, meta, W, H, fg_ancho, cfg, base_png)
+    modo = kb_params(pid, idx, meta, H)["modo"]
+    zoom_max = 0.03 if pid.startswith("_") else 0.065
+    z, x, y = _expresion_zoompan(modo, n, zoom_max)
+    dur_exacta = n / fps
+    entradas = ["-i", base_png]
     graph = (
-        f"[0:v]scale={W2}:{H2}[b];"
-        f"[1:v]scale={fg_w}:-2[f];"
-        f"[b][f]overlay=(W-w)/2:(H-h)/2:format=auto[c];"
-        f"[c]crop={W}:{H}:x='{ex}':y='{ey}'{salida_crop}"
+        f"[0:v]zoompan=z='{z}':x='{x}':y='{y}':d={n}:s={W}x{H}:fps={fps}[v0]"
     )
-    entradas = ["-loop", "1", "-t", f"{t:.3f}", "-i", src,
-                "-loop", "1", "-t", f"{t:.3f}", "-i", fg_src]
     if overlay is not None:
-        graph += ";[v0][2:v]overlay=0:0:format=auto[v]"
-        entradas += ["-i", overlay]
-    correr_ffmpeg(entradas + [
-                   "-filter_complex", graph, "-map", "[v]",
-                   "-r", str(fps), "-c:v", "libx264", "-crf", str(cfg["crf"]),
-                   "-preset", str(cfg["preset"]), "-pix_fmt", "yuv420p",
-                   "-an", out], f"shot {idx}")
-    _write_cache_signature(cache_file, signature)
-    print(f"  shot {idx:03d}  {pid}  {dur:.2f}s")
+        entradas += ["-loop", "1", "-framerate", str(fps), "-t",
+                     f"{dur_exacta:.3f}", "-i", overlay]
+        graph += ";[1:v]format=rgba[vr];[v0][vr]overlay=0:0:format=auto[v1]"
+        actual = "v1"
+    else:
+        actual = "v0"
+    graph += f";[{actual}]format=yuv420p[v]"
+    try:
+        correr_ffmpeg(entradas + [
+            "-filter_complex", graph, "-map", "[v]",
+            "-frames:v", str(n), "-r", str(fps),
+            "-c:v", "libx264", "-crf", str(cfg["crf"]),
+            "-preset", str(cfg["preset"]), "-pix_fmt", "yuv420p",
+            "-an", out], f"shot {idx}")
+        _write_cache_signature(cache_file, signature)
+        print(f"  shot {idx:03d}  {pid}  {dur:.2f}s  {modo}")
+    finally:
+        try:
+            os.remove(base_png)
+        except OSError:
+            pass
+    return out
+
+
+def _render_collage(shot, idx, d, meta, W, H, fg_ancho, fps, cfg):
+    paneles = shot["paneles"]
+    start = float(shot["start"])
+    end = float(shot["end"])
+    dur = max(0.05, end - start)
+    fps = max(1, int(fps))
+    n = max(1, int(round(end * fps)) - int(round(start * fps)))
+    dur_exacta = n / fps
+    fuentes = {}
+    for pid in paneles:
+        fuentes["bg:" + pid] = os.path.join(d["bg"], pid + ".png")
+        fuentes["fg:" + pid] = os.path.join(d["fg"], pid + ".png")
+    overlay = None
+    if shot.get("rotulo"):
+        overlay = crear_overlay_rotulo(
+            shot["rotulo"], W, H, os.path.join(d["build"], "overlays"))
+        fuentes["rotulo"] = overlay
+    out = os.path.join(d["shots"], f"shot_{idx:03d}.mp4")
+    signature = _render_signature(shot, idx, fuentes, meta, W, H, fg_ancho, fps, cfg)
+    cache_file = out + ".cache.json"
+    try:
+        with open(cache_file, encoding="utf-8") as handle:
+            cached = json.load(handle).get("signature")
+    except (OSError, ValueError, AttributeError):
+        cached = None
+    if os.path.exists(out) and os.path.getsize(out) > 10000 and cached == signature:
+        return out
+    try:
+        os.remove(cache_file)
+    except FileNotFoundError:
+        pass
+    temporales = []
+    try:
+        base_png = os.path.join(d["shots"], f"shot_{idx:03d}_base.png")
+        temporales.append(base_png)
+        _crear_base(paneles[0], d, meta, W, H, fg_ancho, cfg, base_png,
+                    solo_fondo=True)
+        modo_base = "zoom_in" if kb_params(
+            paneles[0], idx, meta, H)["seed"] % 2 == 0 else "zoom_out"
+        z, x, y = _expresion_zoompan(modo_base, n, 0.025)
+        entradas = ["-i", base_png]
+        graph = (
+            f"[0:v]zoompan=z='{z}':x='{x}':y='{y}':d={n}:s={W}x{H}:fps={fps}[v0]"
+        )
+        celdas = _layout_collage(len(paneles), W, H)
+        paso = min(0.28, max(0.06, dur * 0.14))
+        fade = min(0.45, max(0.16, dur * 0.26))
+        for k, (pid, (cx, cy, cw, ch)) in enumerate(zip(paneles, celdas)):
+            tile_png = os.path.join(d["shots"], f"shot_{idx:03d}_tile_{k}.png")
+            temporales.append(tile_png)
+            _crear_tile(pid, d, cw, ch, tile_png)
+            entradas += ["-loop", "1", "-framerate", str(fps), "-t",
+                         f"{dur_exacta:.3f}", "-i", tile_png]
+            retraso = round(k * paso, 3)
+            indice = k + 1
+            graph += (
+                f";[{indice}:v]scale={cw}:{ch}:flags=lanczos,format=rgba,"
+                f"fade=t=in:st={retraso:.3f}:d={fade:.3f}:alpha=1[t{k}]"
+            )
+            progreso = f"clip((t-{retraso:.3f})/{fade:.3f},0,1)"
+            if k % 3 == 0:
+                dx, dy = 0, round(H * 0.055)
+            elif k % 3 == 1:
+                dx, dy = -round(W * 0.04), 0
+            else:
+                dx, dy = round(W * 0.04), 0
+            ex = f"{cx}+({dx})*(1-{progreso})"
+            ey = f"{cy}+({dy})*(1-{progreso})"
+            graph += (
+                f";[v{k}][t{k}]overlay=x='{ex}':y='{ey}':eval=frame:"
+                f"format=auto[v{k + 1}]"
+            )
+        actual = f"v{len(paneles)}"
+        if overlay is not None:
+            entradas += ["-loop", "1", "-framerate", str(fps), "-t",
+                         f"{dur_exacta:.3f}", "-i", overlay]
+            indice_rot = len(paneles) + 1
+            graph += (
+                f";[{indice_rot}:v]format=rgba[vr];"
+                f"[{actual}][vr]overlay=0:0:format=auto[vrot]"
+            )
+            actual = "vrot"
+        graph += f";[{actual}]format=yuv420p[v]"
+        correr_ffmpeg(entradas + [
+            "-filter_complex", graph, "-map", "[v]",
+            "-frames:v", str(n), "-r", str(fps),
+            "-c:v", "libx264", "-crf", str(cfg["crf"]),
+            "-preset", str(cfg["preset"]), "-pix_fmt", "yuv420p",
+            "-an", out], f"collage {idx}")
+        _write_cache_signature(cache_file, signature)
+        print(f"  shot {idx:03d}  collage {len(paneles)} paneles  {dur:.2f}s")
+    finally:
+        for ruta in temporales:
+            try:
+                os.remove(ruta)
+            except OSError:
+                pass
     return out
 
 
@@ -593,6 +852,48 @@ Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text
     return ass, srt
 
 
+def recortar_timeline(timeline, hasta):
+    """Devuelve una copia de la timeline limitada a los primeros ``hasta`` s."""
+    total = float(timeline.get("total", 0.0))
+    if not math.isfinite(hasta) or hasta <= 0:
+        raise SystemExit("--hasta debe ser un número positivo de segundos.")
+    if hasta >= total:
+        return copy.deepcopy(timeline)
+    recorte = copy.deepcopy(timeline)
+    cierre_original = float(recorte.get("cierre", 0.0) or 0.0)
+    lineas = []
+    for ln in recorte.get("lineas", []):
+        if not isinstance(ln, dict):
+            continue
+        try:
+            inicio = float(ln.get("inicio", 0.0))
+            fin = float(ln.get("fin", 0.0))
+        except (TypeError, ValueError):
+            continue
+        if inicio >= hasta:
+            continue
+        if fin > hasta:
+            fin = hasta
+        if fin <= inicio:
+            continue
+        nueva = dict(ln)
+        nueva["fin"] = round(fin, 3)
+        lineas.append(nueva)
+    if not lineas:
+        raise SystemExit("--hasta es demasiado corto: no entra ninguna línea narrada.")
+    recorte["lineas"] = lineas
+    inicio_cierre = total - cierre_original
+    recorte["cierre"] = round(max(0.0, hasta - inicio_cierre), 3) if hasta > inicio_cierre else 0.0
+    recorte["total"] = round(hasta, 3)
+    if "cues" in recorte:
+        recorte["cues"] = [
+            {"id": ln.get("id"), "start": ln.get("inicio"), "end": ln.get("fin"),
+             "text": ln.get("texto", ""), "panels": ln.get("paneles", [])}
+            for ln in lineas
+        ]
+    return recorte
+
+
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--proyecto", default=None)
@@ -600,6 +901,8 @@ def main():
     ap.add_argument("--fps", type=int, default=0)
     ap.add_argument("--burn", action="store_true")
     ap.add_argument("--salida", default=None)
+    ap.add_argument("--hasta", type=float, default=None,
+                    help="Renderiza solo los primeros N segundos (borrador/preview).")
     args = ap.parse_args()
 
     cfg = cargar_proyecto(args.proyecto)
@@ -612,8 +915,16 @@ def main():
     timeline_errors = validate_timeline(timeline)
     if timeline_errors:
         raise SystemExit("Timeline inválida:\n  - " + "\n  - ".join(timeline_errors))
+    total_original = float(timeline["total"])
+    if args.hasta is not None:
+        timeline = recortar_timeline(timeline, float(args.hasta))
+        timeline_errors = validate_timeline(timeline)
+        if timeline_errors:
+            raise SystemExit("Timeline recortada inválida:\n  - " + "\n  - ".join(timeline_errors))
     meta = cargar_json(os.path.join(d["build"], "paneles_meta.json"))
     nombre = args.salida or slug(cfg)
+    if args.salida is None and args.hasta is not None and float(args.hasta) < total_original:
+        nombre = f"{nombre}_{float(args.hasta):g}s"
 
     shots = build_shots(timeline, meta)
     print(f"shots: {len(shots)}  {W}x{H}@{fps}  duración {timeline['total']:.1f}s")
@@ -647,12 +958,12 @@ def main():
             "-i", mudo, "-i", wav, *entradas_extra,
             "-filter_complex", filter_complex, "-map", "0:v:0", "-map", "[a]",
             "-c:v", "copy", "-c:a", "aac", "-b:a", "192k",
-            "-shortest", "-movflags", "+faststart", final,
+            "-t", f"{total:.3f}", "-movflags", "+faststart", final,
         ], "mux con música/SFX locales y ducking")
     else:
         correr_ffmpeg(["-i", mudo, "-i", wav, "-c:v", "copy", "-c:a", "aac",
-                       "-b:a", "192k", "-shortest", "-movflags", "+faststart",
-                       final], "mux")
+                       "-b:a", "192k", "-t", f"{total:.3f}", "-shortest",
+                       "-movflags", "+faststart", final], "mux")
     print("Vídeo:", final)
     ass, srt = escribir_subs(timeline, d, nombre, esc)
     delivery = final

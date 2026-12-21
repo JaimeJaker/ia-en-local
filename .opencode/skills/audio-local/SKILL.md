@@ -39,6 +39,13 @@ Bibliotecas locales en `F:\IA en local\`:
   `herramientas\audio_ambiente.py --proyecto RUTA --escribir`, que elige una
   pista del catálogo local y reparte efectos sin amontonarlos. Ver la skill
   `estudio-manga`.
+- Si cambias la duración de la voz (por ejemplo `"titulo_dur": 0` para quitar
+  la intro, o recortar silencios), vuelve a ejecutar `herramientas\audio.py` y
+  recalcula los `en` de `sfx` con el nuevo `inicio` de cada línea; un SFX con
+  `en` antiguo queda desfasado o fuera del vídeo y se omite con aviso.
+- En `estudio-manga`, `audio.py` aplica por defecto un de-esser suave a la voz
+  (`limpiar_voz: true`) para evitar sibilancias/pitidos agudos; se puede
+  desactivar con `"limpiar_voz": false` o afinar con `"filtro_voz"`.
 
 ## Claves en `historia.json` y `timeline.json`
 

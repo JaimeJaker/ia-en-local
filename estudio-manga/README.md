@@ -15,8 +15,8 @@ con WAV por línea o con una narración completa alineada con faster-whisper.
 | `herramientas/guion_lotes.py` | Genera lotes de guion con Qwen4 y valida IDs existentes. |
 | `herramientas/fusionar_guion.py` | Fusiona lotes en `guion.json`. |
 | `herramientas/audio.py` | Construye `narracion.wav` y `build/timeline.json`; admite líneas, narración alineada y Chatterbox local. |
-| `pipeline/assets.py` | Crea fondos y primeros planos. |
-| `pipeline/render.py` | Renderiza el borrador/final con Ken Burns, subtítulos y música opcional con ducking. |
+| `pipeline/assets.py` | Crea fondos y primeros planos; filtra paneles sin arte (texto/blanco), parte los altos en subtrozos y genera portada/cierre solo si `titulo_dur`/`cierre_dur` > 0. |
+| `pipeline/render.py` | Renderiza borrador/final o vista previa (`--hasta`) con movimientos variados, collage de 2–4 paneles, subtítulos y música/SFX locales con ducking. |
 | `herramientas/verificar_mp4.py` | Comprueba resolución, FPS, duración y pista de audio. |
 
 ## Ejecución típica
@@ -30,7 +30,9 @@ python .\herramientas\guion_lotes.py --proyecto "F:\proyectos\ejemplo"
 python .\herramientas\fusionar_guion.py --proyecto "F:\proyectos\ejemplo"
 python .\herramientas\audio.py --proyecto "F:\proyectos\ejemplo" --modo chatterbox
 python .\pipeline\assets.py --proyecto "F:\proyectos\ejemplo"
+python .\herramientas\audio_ambiente.py --proyecto "F:\proyectos\ejemplo" --escribir
 python .\pipeline\render.py --proyecto "F:\proyectos\ejemplo" --escala 0.5
+python .\pipeline\render.py --proyecto "F:\proyectos\ejemplo" --hasta 60
 ```
 
 Para un proyecto sin servicios externos, ejecuta `guion_lotes.py` contra un
@@ -76,6 +78,12 @@ limitan a los paneles de cada hoja de contacto.
   "whisper_model_path": "F:\\modelos\\faster-whisper-small",
   "whisper_device": "cpu",
   "whisper_compute_type": "int8",
+  "encuadre": "contain",
+  "recortar_silencios": true,
+  "limpiar_voz": true,
+  "filtro_voz": "",
+  "titulo_dur": 4.0,
+  "cierre_dur": 4.5,
   "musica": "musica/bgm.mp3",
   "musica_db": -22
 }
@@ -150,11 +158,40 @@ acepta un objeto `{"texto": "Heo Seol-Jin", "color": "#FFD93D", "posicion":
   rellenan con el fondo desenfocado; nunca se recorta la imagen. Con
   `"encuadre": "ancho"` se recupera el recorte vertical clásico por `fg_ancho`.
   Si cambias `assets.py` o el proyecto, vuelve a ejecutarlo antes de renderizar.
+- Clasificación de paneles: `assets.py` calcula `mid`, `croma`, `tinta`, `util`
+  y `tipo` (`arte`, `texto`, `blanco`) por panel. Los paneles sin arte quedan
+  `util: false` con un `sustituto` vecino útil; `render.py` los sustituye y
+  deduplica la línea. Los paneles muy altos (h/w > 2,2) se dividen en `partes`
+  (`P003_1`, `P003_2`…) buscando bandas uniformes o bordes de escena; en una
+  línea de un solo panel se muestran en secuencia con reparto proporcional.
+- Collages: las líneas con 2–4 paneles se muestran a la vez como tarjetas
+  redondeadas sobre fondo desenfocado global, con entrada escalonada (fade +
+  deslizamiento) y sin forzar la imagen a pantalla completa. La animación de
+  cada panel es determinista (`md5(pid|idx)`) y varía entre `zoom_in`,
+  `zoom_out`, `pan_der`, `pan_izq`, `pan_abajo`, `pan_arriba`, `diag_ab` y
+  `diag_ba`; `render.py` usa `zoompan` sobre una base compuesta con Pillow y
+  limpia los PNG temporales.
 - `audio.py` recorta en memoria el silencio inicial y final de cada WAV antes de
   montar `narracion.wav` y `timeline.json`; los WAV originales no se tocan. Se
   desactiva con `"recortar_silencios": false`.
+- Limpieza de voz: `audio.py` aplica por defecto un de-esser suave
+  (`deesser=i=0.55:m=0.5:f=0.5`) a los WAV convertidos para quitar sibilancias
+  agudas. Se desactiva con `"limpiar_voz": false`; `"filtro_voz"` permite una
+  cadena FFmpeg a medida (por ejemplo `highpass=f=80,deesser=i=0.55:m=0.5:f=0.5`).
+  La marca `build/voice/.filtro_voz` hace que solo se reconvierta si cambia el
+  filtro.
+- Portada y cierre: `_titulo.png` solo se genera si `titulo_dur` > 0 y
+  `_cierre.png` si `cierre_dur` > 0. Con `"titulo_dur": 0` la primera línea
+  empieza en `inicio = 0`.
+- Vista previa: `render.py --hasta 60` trabaja sobre una copia recortada de la
+  timeline (no modifica `build/timeline.json`), ajusta `total`/`cierre`/`cues`,
+  renderiza solo los shots hasta el corte, añade `-t total` al mux y nombra la
+  salida `<slug>_60s.mp4` salvo `--salida`.
 - Para evitar huecos largos entre frases (y en el título/cierre), añade siempre
   `musica` de fondo y `sfx` en escenas clave; la música lleva ducking con la voz.
+- La firma de caché de cada shot (`render_revision: 3`) incluye los archivos
+  usados, los metadatos de todos los paneles del shot, el layout y los
+  parámetros de render; si algo cambia solo se regenera lo afectado.
 
 ## QA profundo y revisión visual automática
 

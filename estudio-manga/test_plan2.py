@@ -273,8 +273,10 @@ class MangaPlan2Tests(unittest.TestCase):
             bg, fg, shots = root / "bg", root / "fg", root / "shots"
             for directory in (bg, fg, shots):
                 directory.mkdir()
+            from PIL import Image
             for directory in (bg, fg):
-                (directory / "P001.png").write_bytes(b"synthetic image")
+                Image.new("RGB", (120, 90), (120, 60, 40)).save(
+                    directory / "P001.png")
             directories = {"bg": str(bg), "fg": str(fg), "shots": str(shots)}
             meta = {"P001": {"pan": 0}}
             config = {"crf": 20, "preset": "fast"}
@@ -324,33 +326,47 @@ class MangaPlan2Tests(unittest.TestCase):
             self.assertEqual(assets.recortar_margenes(blanca).size, (50, 200))
 
     def test_render_contain_is_centered_and_scales_with_draft(self):
+        from PIL import Image
         meta = {"P001": {"encuadre": "contain", "fg_w": 120, "fg_h": 90, "pan": 0}}
-        ax, ay, zoom = render.kb_params("P001", 0, meta, 180)
-        self.assertNotEqual(ax, 0)
-        self.assertNotEqual(ay, 0)
-        self.assertIn(zoom, (1.0, 1.02, 1.04))
+        params = render.kb_params("P001", 0, meta, 180)
+        self.assertEqual(params, render.kb_params("P001", 0, meta, 180))
+        self.assertIn(params["modo"], render.MODOS_MOVIMIENTO)
+        modos = {render.kb_params(f"P00{i}", i, meta, 180)["modo"]
+                 for i in range(1, 9)}
+        self.assertGreaterEqual(len(modos), 4)
         with tempfile.TemporaryDirectory() as temporary:
             root = Path(temporary)
             for name in ("bg", "fg", "shots"):
                 (root / name).mkdir()
-            for name in ("bg", "fg"):
-                (root / name / "P001.png").write_bytes(b"x")
+            Image.new("RGB", (320, 180), (20, 20, 30)).save(root / "bg" / "P001.png")
+            Image.new("RGB", (120, 90), (200, 40, 40)).save(root / "fg" / "P001.png")
             directories = {name: str(root / name) for name in ("bg", "fg", "shots")}
             commands = []
+            bases = []
 
             def fake_ffmpeg(command, _description):
                 commands.append(command)
+                with Image.open(command[1]) as base_img:
+                    rgb = base_img.convert("RGB")
+                    bases.append((base_img.size, rgb.copy()))
                 Path(command[-1]).write_bytes(b"x" * 10001)
 
             with patch.object(render, "correr_ffmpeg", side_effect=fake_ffmpeg):
                 render.render_shot(
                     {"panel": "P001", "start": 0, "end": 1}, 0, directories, meta,
                     160, 90, 999, 12, {"crf": 20, "preset": "fast", "ancho": 320})
-            graph = commands[0][commands[0].index("-filter_complex") + 1]
-            expected = round(120 * 0.5 * zoom)
-            self.assertIn(f"[1:v]scale={expected}:-2[f]", graph)
-            self.assertIn(f"crop=160:90:x='80{ax:+d}*", graph)
-            self.assertIn(f"y='45{ay:+d}*", graph)
+            command = commands[0]
+            graph = command[command.index("-filter_complex") + 1]
+            self.assertIn("zoompan=", graph)
+            self.assertIn("s=160x90", graph)
+            self.assertIn("-frames:v", command)
+            size, rojo = bases[0]
+            self.assertEqual(size, (320, 180))
+            pix = rojo.load()
+            xs = [x for x in range(320) if pix[x, 90][0] > 150 and pix[x, 90][1] < 90]
+            self.assertGreater(len(xs), 100)
+            self.assertLess(len(xs), 140)
+            self.assertLess(abs((xs[0] + xs[-1]) / 2 - 160), 4)
 
     def test_audio_trims_edge_silence_and_timeline_duration(self):
         from comun import cargar_proyecto, dirs
@@ -563,12 +579,10 @@ class MangaPlan2Tests(unittest.TestCase):
                 }],
             }
             shots = render.build_shots(timeline, meta)
-            self.assertEqual(len(shots), 6)
-            self.assertEqual([s["panel"] for s in shots[1:5]],
-                             ["P001", "P002", "P003", "P004"])
-            for shot in shots[1:5]:
-                self.assertEqual(shot["rotulo"]["texto"], "Heo Seol-Jin")
-                self.assertEqual(shot["rotulo"]["posicion"], "inferior_derecha")
+            self.assertEqual(len(shots), 3)
+            self.assertEqual(shots[1]["paneles"], ["P001", "P002", "P003", "P004"])
+            self.assertEqual(shots[1]["rotulo"]["texto"], "Heo Seol-Jin")
+            self.assertEqual(shots[1]["rotulo"]["posicion"], "inferior_derecha")
             self.assertNotIn("rotulo", shots[0])
             self.assertNotIn("rotulo", shots[-1])
 
@@ -921,6 +935,217 @@ class MangaPlan2Tests(unittest.TestCase):
         timeline["lineas"][0]["fin"] = float("inf")
         with self.assertRaises(SystemExit):
             render.build_shots(timeline, {"P001": {"pan": 0}})
+
+    def test_zero_intro_timeline_and_assets_skip_title_card(self):
+        from comun import cargar_proyecto, dirs
+
+        from PIL import Image, ImageDraw
+
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            config = self.create_project(root)
+            config["titulo_dur"] = 0.0
+            config["cierre_dur"] = 0.5
+            (root / "proyecto.json").write_text(json.dumps(config), encoding="utf-8")
+            (root / "cortes").mkdir()
+            image = Image.new("RGB", (240, 320), (40, 90, 150))
+            ImageDraw.Draw(image).line((10, 10, 220, 310), fill="white", width=8)
+            image.save(root / "cortes" / "001_001.jpg")
+            (root / "paneles.json").write_text(json.dumps([
+                {"id": "P001", "archivo": "001_001.jpg", "pagina": "001.jpg",
+                 "w": 240, "h": 320},
+            ]), encoding="utf-8")
+            cfg = cargar_proyecto(str(root))
+            paths = dirs(cfg)
+            with wave.open(str(Path(paths["voz"]) / "L01.wav"), "wb") as output:
+                output.setnchannels(1)
+                output.setsampwidth(2)
+                output.setframerate(48000)
+                output.writeframes(tono_wav())
+            timeline = audio.modo_lineas(cfg, paths, {"lineas": [
+                {"id": "L01", "texto": "Hola", "paneles": ["P001"], "pausa": 0.25},
+            ]})
+            self.assertEqual(timeline["titulo"], 0.0)
+            self.assertAlmostEqual(timeline["lineas"][0]["inicio"], 0.0, places=3)
+            self.run_script(assets, "--proyecto", str(root))
+            self.assertFalse((root / "build" / "bg" / "_titulo.png").exists())
+            self.assertTrue((root / "build" / "bg" / "_cierre.png").exists())
+            meta = json.loads(
+                (root / "build" / "paneles_meta.json").read_text(encoding="utf-8"))
+            shots = render.build_shots(timeline, meta)
+            self.assertEqual(shots[0]["panel"], "P001")
+            self.assertFalse(any(shot["panel"] == "_titulo" for shot in shots))
+
+    def test_assets_classifies_text_blank_and_splits_tall_panels(self):
+        from PIL import Image, ImageDraw
+
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            self.create_project(root)
+            cortes = root / "cortes"
+            cortes.mkdir()
+            art = Image.new("RGB", (300, 450), (80, 140, 190))
+            draw = ImageDraw.Draw(art)
+            for x in range(0, 300, 30):
+                draw.rectangle((x, 40, x + 15, 410), fill=(200, 120, 60))
+            art.save(cortes / "001_001.jpg")
+            texto = Image.new("RGB", (300, 450), "white")
+            draw = ImageDraw.Draw(texto)
+            for k in range(5):
+                draw.rectangle((40, 80 + k * 40, 260, 90 + k * 40), fill=(0, 0, 0))
+            texto.save(cortes / "001_002.jpg")
+            alto = Image.new("RGB", (300, 900), (40, 40, 60))
+            draw = ImageDraw.Draw(alto)
+            for k in range(9):
+                draw.rectangle(
+                    (0, k * 100, 299, k * 100 + 90),
+                    fill=((60 + k * 20) % 255, (120 + k * 10) % 255, 160),
+                )
+            alto.save(cortes / "001_003.jpg")
+            Image.new("RGB", (300, 450), "white").save(cortes / "001_004.jpg")
+            (root / "paneles.json").write_text(json.dumps([
+                {"id": "P001", "archivo": "001_001.jpg", "pagina": "001.jpg"},
+                {"id": "P002", "archivo": "001_002.jpg", "pagina": "001.jpg"},
+                {"id": "P003", "archivo": "001_003.jpg", "pagina": "001.jpg"},
+                {"id": "P004", "archivo": "001_004.jpg", "pagina": "001.jpg"},
+            ]), encoding="utf-8")
+            self.run_script(assets, "--proyecto", str(root))
+            meta = json.loads(
+                (root / "build" / "paneles_meta.json").read_text(encoding="utf-8"))
+            self.assertTrue(meta["P001"]["util"])
+            self.assertEqual(meta["P001"]["tipo"], "arte")
+            self.assertFalse(meta["P002"]["util"])
+            self.assertEqual(meta["P002"]["tipo"], "texto")
+            self.assertEqual(meta["P002"]["sustituto"], "P003")
+            self.assertFalse(meta["P004"]["util"])
+            self.assertEqual(meta["P004"]["tipo"], "blanco")
+            self.assertEqual(meta["P004"]["sustituto"], "P003")
+            partes = meta["P003"]["partes"]
+            self.assertEqual(partes, ["P003_1", "P003_2"])
+            for parte in partes:
+                self.assertTrue(meta[parte]["util"])
+                self.assertEqual(meta[parte]["parte_de"], "P003")
+                self.assertLessEqual(meta[parte]["fg_h"], 180)
+                self.assertTrue((root / "build" / "fg" / f"{parte}.png").is_file())
+                self.assertTrue((root / "build" / "bg" / f"{parte}.png").is_file())
+
+    def test_build_shots_substitutes_filters_and_expands_parts(self):
+        meta = {
+            "P001": {"util": True, "encuadre": "contain", "pan": 0},
+            "P002": {"util": False, "sustituto": "P001", "encuadre": "contain", "pan": 0},
+            "P003": {"util": True, "encuadre": "contain", "pan": 0},
+            "P004": {"util": False, "sustituto": "P003", "encuadre": "contain", "pan": 0},
+            "P005": {"util": True, "encuadre": "contain", "pan": 0,
+                     "partes": ["P005_1", "P005_2"]},
+            "P005_1": {"util": True, "parte_de": "P005"},
+            "P005_2": {"util": True, "parte_de": "P005"},
+        }
+        timeline = {
+            "titulo": 0.0, "cierre": 0.5, "total": 10.0,
+            "lineas": [
+                {"id": "L01", "inicio": 0.0, "fin": 1.0, "paneles": ["P002"]},
+                {"id": "L02", "inicio": 1.0, "fin": 3.0, "paneles": ["P001", "P003"]},
+                {"id": "L03", "inicio": 3.0, "fin": 5.0, "paneles": ["P004"]},
+                {"id": "L04", "inicio": 5.0, "fin": 7.0, "paneles": ["P005"]},
+            ],
+        }
+        shots = render.build_shots(timeline, meta)
+        self.assertEqual(shots[0]["panel"], "P001")
+        self.assertEqual(shots[1]["paneles"], ["P001", "P003"])
+        self.assertEqual((shots[1]["start"], shots[1]["end"]), (1.0, 3.0))
+        self.assertEqual(shots[2]["panel"], "P003")
+        self.assertEqual([s["panel"] for s in shots[3:5]], ["P005_1", "P005_2"])
+        self.assertEqual(shots[4]["end"], 9.5)
+        self.assertEqual(shots[-1]["panel"], "_cierre")
+        self.assertFalse(any(shot.get("panel") in {"P002", "P004"} for shot in shots))
+
+    def test_collage_render_uses_staggered_entrance_and_motion(self):
+        from PIL import Image
+
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            for name in ("bg", "fg", "shots", "build"):
+                (root / name).mkdir()
+            for nombre, color in (("P001", (180, 60, 60)), ("P002", (60, 120, 180))):
+                Image.new("RGB", (200, 300), color).save(root / "bg" / f"{nombre}.png")
+                Image.new("RGB", (120, 90), color).save(root / "fg" / f"{nombre}.png")
+            directories = {"bg": str(root / "bg"), "fg": str(root / "fg"),
+                           "shots": str(root / "shots"), "build": str(root / "build")}
+            meta = {
+                "P001": {"util": True, "encuadre": "contain", "fg_w": 120, "fg_h": 90},
+                "P002": {"util": True, "encuadre": "contain", "fg_w": 120, "fg_h": 90},
+            }
+            commands = []
+
+            def fake_ffmpeg(command, _description):
+                commands.append(command)
+                Path(command[-1]).write_bytes(b"x" * 10001)
+
+            with patch.object(render, "correr_ffmpeg", side_effect=fake_ffmpeg):
+                render.render_shot(
+                    {"paneles": ["P001", "P002"], "start": 0, "end": 1},
+                    0, directories, meta, 160, 90, 240, 12,
+                    {"crf": 20, "preset": "fast", "ancho": 320})
+            command = commands[0]
+            graph = command[command.index("-filter_complex") + 1]
+            self.assertIn("zoompan=", graph)
+            self.assertEqual(graph.count("fade=t=in"), 2)
+            self.assertIn("st=0.000", graph)
+            self.assertIn("st=0.140", graph)
+            self.assertIn("clip((t-", graph)
+            self.assertIn("overlay=x=", graph)
+            self.assertIn("-frames:v", command)
+
+    def test_voice_cleanup_adds_deesser_and_can_be_disabled(self):
+        self.assertIn("deesser", audio.filtro_voz({}))
+        self.assertEqual(audio.filtro_voz({"limpiar_voz": False}), "")
+        self.assertEqual(
+            audio.filtro_voz({"filtro_voz": "highpass=f=80"}), "highpass=f=80")
+        calls = []
+
+        def fake(_args, _description):
+            calls.append(_args)
+
+        with patch.object(audio, "correr_ffmpeg", side_effect=fake):
+            audio.convertir_wav("entrada.wav", "salida.wav",
+                                audio.FILTRO_VOZ_DEFECTO)
+            self.assertIn("-af", calls[0])
+            self.assertIn("deesser",
+                          calls[0][calls[0].index("-af") + 1])
+            audio.convertir_wav("entrada.wav", "salida.wav")
+            self.assertNotIn("-af", calls[1])
+
+    def test_hasta_truncates_timeline_and_build_shots(self):
+        from compartido.workflow import validate_timeline
+
+        timeline = {
+            "schema": "local-timeline/v1",
+            "titulo": 0.0, "cierre": 4.5, "total": 20.0,
+            "lineas": [
+                {"id": "L01", "texto": "a", "inicio": 0.0, "fin": 3.0,
+                 "paneles": ["P001"]},
+                {"id": "L02", "texto": "b", "inicio": 3.2, "fin": 8.0,
+                 "paneles": ["P001"]},
+                {"id": "L03", "texto": "c", "inicio": 8.2, "fin": 15.5,
+                 "paneles": ["P001"]},
+            ],
+            "cues": [
+                {"id": "L01", "start": 0.0, "end": 3.0},
+                {"id": "L02", "start": 3.2, "end": 8.0},
+                {"id": "L03", "start": 8.2, "end": 15.5},
+            ],
+        }
+        recortada = render.recortar_timeline(timeline, 5.0)
+        self.assertEqual(recortada["total"], 5.0)
+        self.assertEqual(recortada["cierre"], 0.0)
+        self.assertEqual(len(recortada["lineas"]), 2)
+        self.assertEqual(recortada["lineas"][-1]["fin"], 5.0)
+        self.assertEqual(validate_timeline(recortada), [])
+        shots = render.build_shots(recortada, {
+            "P001": {"util": True, "encuadre": "contain", "pan": 0}})
+        self.assertEqual(shots[-1]["end"], 5.0)
+        self.assertEqual(timeline["total"], 20.0)
+        self.assertEqual(render.recortar_timeline(timeline, 25.0)["total"], 20.0)
 
 
 if __name__ == "__main__":

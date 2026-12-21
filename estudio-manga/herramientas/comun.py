@@ -47,6 +47,8 @@ DEFAULTS = {
     "fg_ancho": 1280,
     "encuadre": "contain",
     "recortar_silencios": True,
+    "limpiar_voz": True,
+    "filtro_voz": "",
     "crf": 20,
     "preset": "medium",
     "pausa_defecto": 0.25,
