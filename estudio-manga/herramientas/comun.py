@@ -45,6 +45,8 @@ DEFAULTS = {
     "ancho": 1920,
     "alto": 1080,
     "fg_ancho": 1280,
+    "encuadre": "contain",
+    "recortar_silencios": True,
     "crf": 20,
     "preset": "medium",
     "pausa_defecto": 0.25,

@@ -39,6 +39,12 @@ servidor local compatible con OpenAI y prepara voz localmente (`--modo lineas`,
 `--modo edge` está retirado y termina con un error explícito: no se usa Edge TTS
 ni ningún servicio online de voz.
 
+`guion_lotes.py` procesa una hoja de contacto por petición y reanuda sin repetir
+lotes válidos; puede ejecutarse por bloques con `--desde`/`--hasta`. Si las
+hojas son grandes (más de ~1,5 MP), `--max-px 1200000` las redimensiona en
+memoria antes de enviarlas, sin modificar los JPG de `hojas/`. Para respuestas
+de 3–6 líneas basta `--max-tokens 700`.
+
 `extraer_cbz.py` limita por defecto la extracción a 2 GiB y 10 000 páginas.
 `--limpiar` reemplaza las imágenes que ya haya en `paginas/`; sin esa opción,
 las conserva. Revisa las imágenes `revision/cortes_*.png` antes de continuar:
@@ -126,7 +132,29 @@ acepta un objeto `{"texto": "Heo Seol-Jin", "color": "#FFD93D", "posicion":
 - Compatibilidad: `"musica": "musica/bgm.mp3"` con `"musica_db": -22` sigue
   funcionando como antes (ruta relativa al proyecto, sin fundidos).
 - El resultado se mezcla con `amix` en un único pase de FFmpeg; no se descarga
-  audio ni se usan URLs externas.
+  audio ni se usan URLs externas. La mezcla pasa por `alimiter` con
+  `level=disabled` y límite 0,89 (≈ -1 dBFS) para que la suma de voz, música y
+  SFX no sature al codificar en AAC.
+- `herramientas\audio_ambiente.py --proyecto RUTA` propone la música (por las
+  palabras del guion o `--situacion`) y reparte SFX de escena con separación
+  mínima; sin `--escribir` solo imprime el JSON y con `--escribir` actualiza
+  `proyecto.json` conservando lo existente (`--forzar` lo sustituye). Es el
+  camino recomendado para que el modelo local aplique música/SFX sin editar a
+  mano.
+
+## Encuadre, márgenes y silencios
+
+- `pipeline/assets.py` recorta los márgenes blancos de cada corte antes de
+  escalar. Con `"encuadre": "contain"` (predeterminado) el primer plano se
+  escala para caber completo en el cuadro (hasta 2×) y los lados libres se
+  rellenan con el fondo desenfocado; nunca se recorta la imagen. Con
+  `"encuadre": "ancho"` se recupera el recorte vertical clásico por `fg_ancho`.
+  Si cambias `assets.py` o el proyecto, vuelve a ejecutarlo antes de renderizar.
+- `audio.py` recorta en memoria el silencio inicial y final de cada WAV antes de
+  montar `narracion.wav` y `timeline.json`; los WAV originales no se tocan. Se
+  desactiva con `"recortar_silencios": false`.
+- Para evitar huecos largos entre frases (y en el título/cierre), añade siempre
+  `musica` de fondo y `sfx` en escenas clave; la música lleva ducking con la voz.
 
 ## QA profundo y revisión visual automática
 

@@ -18,6 +18,7 @@ Uso:
     python audio.py --proyecto ... --modo chatterbox
 """
 import argparse
+import array
 import math
 import os
 import subprocess
@@ -73,6 +74,27 @@ def leer_frames(ruta):
 
 def silencio(seg):
     return b"\x00\x00" * int(round(seg * SR))
+
+
+def recortar_silencio(frames, sr=SR, umbral=300, margen=0.06, ventana=0.02):
+    """Recorta el silencio inicial y final de un WAV mono s16 (en memoria)."""
+    if not frames or len(frames) < 4:
+        return frames
+    muestras = array.array("h")
+    muestras.frombytes(frames[:len(frames) - len(frames) % 2])
+    paso = max(1, int(sr * ventana))
+    activos = [
+        i for i in range(0, len(muestras), paso)
+        if max((abs(v) for v in muestras[i:i + paso]), default=0) > umbral
+    ]
+    if not activos:
+        return frames
+    pad = int(margen * sr)
+    inicio = max(0, activos[0] - pad)
+    fin = min(len(muestras), activos[-1] + paso + pad)
+    if fin - inicio < len(muestras) * 0.05:
+        return frames
+    return muestras[inicio:fin].tobytes()
 
 
 def buscar_audio(d, lid):
@@ -146,6 +168,12 @@ def modo_lineas(cfg, d, guion, forzar_reconvertir=False):
         if necesita_convertir:
             convertir_wav(origen, wav)
         frames, n = leer_frames(wav)
+        if cfg.get("recortar_silencios", True):
+            recortado = recortar_silencio(frames)
+            if len(recortado) != len(frames):
+                print(f"  {ln['id']}: silencio recortado {n / SR:.2f}s -> {len(recortado) / (2 * SR):.2f}s")
+                frames = recortado
+                n = len(frames) // 2
         dur = n / SR
         inicio = cursor
         fin = inicio + dur

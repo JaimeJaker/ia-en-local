@@ -31,6 +31,14 @@ Bibliotecas locales en `F:\IA en local\`:
   (0,20–0,22) si no la hay; si la música tapa la voz, baja 0,02–0,04 más o
   elige una pista de energía baja.
 - No instales paquetes nuevos.
+- En proyectos de `estudio-manga`, antes de renderizar añade siempre a
+  `proyecto.json` una `musica` de fondo (volumen 0,10–0,14 con voz) y varios
+  `sfx` en escenas clave con `en` sacado del `inicio` de las líneas de
+  `build\timeline.json`: el estilo de referencia lleva música continua para que
+  no queden silencios largos. El camino corto es
+  `herramientas\audio_ambiente.py --proyecto RUTA --escribir`, que elige una
+  pista del catálogo local y reparte efectos sin amontonarlos. Ver la skill
+  `estudio-manga`.
 
 ## Claves en `historia.json` y `timeline.json`
 

@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import json
 import math
+import os
 import struct
 import sys
 import tempfile
@@ -19,6 +20,7 @@ sys.path.insert(0, str(TOOLS))
 
 import assets
 import audio
+import audio_ambiente
 import cortar
 import extraer_cbz
 import fusionar_guion
@@ -222,6 +224,33 @@ class MangaPlan2Tests(unittest.TestCase):
             self.assertTrue(Path(paths["lotes"], "lote_01.json").is_file())
             self.assertFalse(Path(paths["lotes"], "lote_02.json").exists())
 
+    def test_data_uri_resizes_contact_sheet_in_memory(self):
+        import base64
+        import io
+
+        from PIL import Image
+
+        with tempfile.TemporaryDirectory() as temporary:
+            path = Path(temporary) / "sheet.jpg"
+            Image.new("RGB", (1200, 600), (10, 20, 30)).save(path, quality=90)
+            original = path.read_bytes()
+
+            sin_cambio = guion_lotes.data_uri(str(path))
+            self.assertTrue(sin_cambio.startswith("data:image/jpeg;base64,"))
+            self.assertEqual(
+                base64.b64decode(sin_cambio.split(",", 1)[1]), original
+            )
+
+            reducido = guion_lotes.data_uri(str(path), max_px=300_000)
+            self.assertTrue(reducido.startswith("data:image/jpeg;base64,"))
+            with Image.open(
+                io.BytesIO(base64.b64decode(reducido.split(",", 1)[1]))
+            ) as image:
+                self.assertLessEqual(image.width * image.height, 300_000)
+                self.assertAlmostEqual(image.width / image.height, 2.0, delta=0.05)
+                self.assertEqual(image.format, "JPEG")
+            self.assertEqual(path.read_bytes(), original)
+
     def test_cbz_limits_preserve_existing_pages_on_rejection(self):
         with tempfile.TemporaryDirectory() as temporary:
             root = Path(temporary)
@@ -262,6 +291,187 @@ class MangaPlan2Tests(unittest.TestCase):
                 config["crf"] = 21
                 render.render_shot(*args)
                 self.assertEqual(run.call_count, 2)
+
+    def test_assets_contain_trims_white_margins_and_fits_frame(self):
+        from PIL import Image, ImageDraw
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            self.create_project(root)
+            cortes = root / "cortes"
+            cortes.mkdir()
+            page = Image.new("RGB", (300, 900), "white")
+            ImageDraw.Draw(page).rectangle((10, 300, 289, 700), fill=(120, 40, 40))
+            page.save(cortes / "001_001.jpg")
+            (root / "paneles.json").write_text(json.dumps([
+                {"id": "P001", "archivo": "001_001.jpg", "pagina": "001.jpg",
+                 "w": 300, "h": 900},
+            ]), encoding="utf-8")
+            self.run_script(assets, "--proyecto", str(root))
+            meta = json.loads(
+                (root / "build" / "paneles_meta.json").read_text(encoding="utf-8")
+            )["P001"]
+            self.assertEqual(meta["encuadre"], "contain")
+            self.assertEqual(meta["pan"], 0)
+            self.assertLess(meta["recorte"][1], 500)
+            self.assertLessEqual(meta["fg_h"], 180)
+            self.assertLessEqual(meta["fg_w"], 320)
+            self.assertGreater(meta["fg_h"], 150)
+            with Image.open(root / "build" / "fg" / "P001.png") as fg:
+                self.assertEqual(fg.size, (meta["fg_w"], meta["fg_h"]))
+            with Image.open(root / "build" / "bg" / "P001.png") as bg:
+                self.assertEqual(bg.size, (320, 180))
+            blanca = Image.new("RGB", (50, 200), "white")
+            self.assertEqual(assets.recortar_margenes(blanca).size, (50, 200))
+
+    def test_render_contain_is_centered_and_scales_with_draft(self):
+        meta = {"P001": {"encuadre": "contain", "fg_w": 120, "fg_h": 90, "pan": 0}}
+        ax, ay, zoom = render.kb_params("P001", 0, meta, 180)
+        self.assertNotEqual(ax, 0)
+        self.assertNotEqual(ay, 0)
+        self.assertIn(zoom, (1.0, 1.02, 1.04))
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            for name in ("bg", "fg", "shots"):
+                (root / name).mkdir()
+            for name in ("bg", "fg"):
+                (root / name / "P001.png").write_bytes(b"x")
+            directories = {name: str(root / name) for name in ("bg", "fg", "shots")}
+            commands = []
+
+            def fake_ffmpeg(command, _description):
+                commands.append(command)
+                Path(command[-1]).write_bytes(b"x" * 10001)
+
+            with patch.object(render, "correr_ffmpeg", side_effect=fake_ffmpeg):
+                render.render_shot(
+                    {"panel": "P001", "start": 0, "end": 1}, 0, directories, meta,
+                    160, 90, 999, 12, {"crf": 20, "preset": "fast", "ancho": 320})
+            graph = commands[0][commands[0].index("-filter_complex") + 1]
+            expected = round(120 * 0.5 * zoom)
+            self.assertIn(f"[1:v]scale={expected}:-2[f]", graph)
+            self.assertIn(f"crop=160:90:x='80{ax:+d}*", graph)
+            self.assertIn(f"y='45{ay:+d}*", graph)
+
+    def test_audio_trims_edge_silence_and_timeline_duration(self):
+        from comun import cargar_proyecto, dirs
+        silencio = b"\x00\x00" * 24000
+        recortado = audio.recortar_silencio(silencio + tono_wav() + silencio)
+        segundos = len(recortado) / (2 * 48000)
+        self.assertGreater(segundos, 0.30)
+        self.assertLess(segundos, 0.45)
+        self.assertEqual(audio.recortar_silencio(silencio), silencio)
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            self.create_project(root)
+            cfg = cargar_proyecto(str(root))
+            paths = dirs(cfg)
+            with wave.open(str(Path(paths["voz"]) / "L01.wav"), "wb") as output:
+                output.setnchannels(1)
+                output.setsampwidth(2)
+                output.setframerate(48000)
+                output.writeframes(silencio + tono_wav() + silencio)
+            timeline = audio.modo_lineas(cfg, paths, {"lineas": [
+                {"id": "L01", "texto": "Hola", "paneles": ["P001"], "pausa": 0.25},
+            ]})
+            dur = timeline["lineas"][0]["dur"]
+            self.assertGreater(dur, 0.30)
+            self.assertLess(dur, 0.45)
+
+    def test_audio_ambiente_proposes_catalog_music_and_spaced_sfx(self):
+        textos = [
+            ("L01", "Todo empieza en la escuela."),
+            ("L02", "El cristal de la ventana estalla."),
+            ("L03", "Un mensaje suena en el telefono."),
+            ("L04", "Los pasos se acercan por el pasillo."),
+            ("L05", "Nadie dice nada."),
+            ("L06", "El golpe lo lanza contra la pared."),
+            ("L07", "Las monedas caen al suelo."),
+            ("L08", "El libro se abre lentamente."),
+            ("L09", "Se abre la puerta y entra la luz."),
+            ("L10", "La tension crece en silencio."),
+        ]
+        lineas = []
+        for i, (ident, texto) in enumerate(textos):
+            inicio = 4.0 + i * 4.0
+            lineas.append({"id": ident, "texto": texto, "inicio": inicio,
+                           "fin": inicio + 3.0, "paneles": ["P001"]})
+        timeline = {"titulo": 4.0, "cierre": 4.0, "total": 60.0,
+                    "lineas": lineas}
+        pistas = audio_ambiente.cargar_catalogo_musica()
+        efectos = audio_ambiente.cargar_catalogo_sfx()
+        propuesta, situacion = audio_ambiente.proponer(
+            timeline, pistas, efectos, max_sfx=4)
+        self.assertEqual(situacion, "accion")
+        musica = propuesta["musica"]
+        self.assertTrue(os.path.exists(os.path.join(
+            audio_ambiente.RAIZ_REPO, "musica-fondo", "pistas",
+            musica["archivo"])))
+        self.assertGreaterEqual(musica["volumen"], 0.10)
+        self.assertLessEqual(musica["volumen"], 0.14)
+        self.assertTrue(musica["bucle"])
+        sfx = propuesta["sfx"]
+        self.assertGreaterEqual(len(sfx), 1)
+        self.assertLessEqual(len(sfx), 4)
+        for cue in sfx:
+            self.assertTrue(os.path.exists(os.path.join(
+                audio_ambiente.SFX_WAV, cue["archivo"])))
+            self.assertGreaterEqual(cue["en"], 3.0)
+            self.assertLessEqual(cue["en"], 60.0 - 4.0 - 1.0)
+            self.assertGreaterEqual(cue["volumen"], 0.18)
+            self.assertLessEqual(cue["volumen"], 0.26)
+        anteriores = [cue["en"] for cue in sfx]
+        self.assertEqual(anteriores, sorted(anteriores))
+        for a, b in zip(anteriores, anteriores[1:]):
+            self.assertGreaterEqual(b - a, 12.0)
+        self.assertIn("impact_glass_001.wav",
+                      [cue["archivo"] for cue in sfx])
+        self.assertEqual(audio_ambiente.elegir_musica(
+            [""], pistas, situacion="suspense")[1], "suspense")
+
+    def test_audio_ambiente_writes_project_without_touching_other_keys(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            (root / "build").mkdir()
+            with open(root / "proyecto.json", "w", encoding="utf-8") as handle:
+                json.dump({"serie": "Demo", "titulo": "DEMO"}, handle)
+            lineas = []
+            for i in range(8):
+                inicio = 4.0 + i * 15.0
+                lineas.append({
+                    "id": f"L{i + 1:02d}",
+                    "texto": "La puerta se abre con un golpe." if i % 3 == 0
+                    else "Despues hay calma.",
+                    "inicio": inicio, "fin": inicio + 6.0,
+                    "paneles": ["P001"],
+                })
+            with open(root / "build" / "timeline.json", "w",
+                      encoding="utf-8") as handle:
+                json.dump({"titulo": 4.0, "cierre": 4.0, "total": 140.0,
+                           "lineas": lineas}, handle)
+            self.run_script(audio_ambiente, "--proyecto", str(root),
+                            "--escribir")
+            datos = json.loads((root / "proyecto.json").read_text(
+                encoding="utf-8"))
+            self.assertEqual(datos["serie"], "Demo")
+            self.assertEqual(datos["titulo"], "DEMO")
+            self.assertIn("archivo", datos["musica"])
+            self.assertTrue(datos["sfx"])
+            original = json.dumps(datos["musica"], sort_keys=True)
+            self.run_script(audio_ambiente, "--proyecto", str(root),
+                            "--escribir")
+            datos = json.loads((root / "proyecto.json").read_text(
+                encoding="utf-8"))
+            self.assertEqual(json.dumps(datos["musica"], sort_keys=True),
+                             original)
+            self.run_script(audio_ambiente, "--proyecto", str(root),
+                            "--escribir", "--forzar",
+                            "--situacion", "suspense")
+            datos = json.loads((root / "proyecto.json").read_text(
+                encoding="utf-8"))
+            self.assertEqual(datos["musica"]["archivo"],
+                             audio_ambiente.elegir_musica(
+                                 [""], audio_ambiente.cargar_catalogo_musica(),
+                                 situacion="suspense")[0]["archivo"])
 
     def test_edge_mode_is_rejected_as_local_only(self):
         source = (TOOLS / "audio.py").read_text(encoding="utf-8")
@@ -623,6 +833,8 @@ class MangaPlan2Tests(unittest.TestCase):
         source = (ROOT / "pipeline" / "render.py").read_text(encoding="utf-8")
         self.assertIn("sidechaincompress", source)
         self.assertIn("musica_db", source)
+        self.assertIn("alimiter=limit=0.89", source)
+        self.assertIn("level=disabled", source)
 
     def test_opencode_manga_command_exists(self):
         command = ROOT.parent / ".opencode" / "commands" / "crear-manga.md"

@@ -22,7 +22,7 @@ python .\herramientas\nuevo_proyecto.py --destino "F:\proyectos\ejemplo" --cbz "
 python .\herramientas\extraer_cbz.py --cbz "F:\manga\capitulo.cbz" --proyecto "F:\proyectos\ejemplo" --limpiar
 python .\herramientas\cortar.py --proyecto "F:\proyectos\ejemplo"
 python .\herramientas\paneles.py --proyecto "F:\proyectos\ejemplo"
-python .\herramientas\guion_lotes.py --proyecto "F:\proyectos\ejemplo"
+python .\herramientas\guion_lotes.py --proyecto "F:\proyectos\ejemplo" --desde 1 --hasta 5
 python .\herramientas\fusionar_guion.py --proyecto "F:\proyectos\ejemplo"
 python .\herramientas\audio.py --proyecto "F:\proyectos\ejemplo" --modo chatterbox
 python .\pipeline\assets.py --proyecto "F:\proyectos\ejemplo"
@@ -42,7 +42,8 @@ python .\pipeline\render.py --proyecto "F:\proyectos\ejemplo" --escala 0.5
 
 - `proyecto.json` admite `voz_chatterbox`, `perfil_voz`, `usar_director`,
   `direccion_lectura`, `whisper_model_path`, `whisper_device`,
-  `whisper_compute_type`, `sfx` y `musica` (ver skill `audio-local`).
+  `whisper_compute_type`, `encuadre` (`contain` por defecto u `ancho`),
+  `recortar_silencios`, `sfx` y `musica` (ver skill `audio-local`).
 - `guion.json`: cada línea admite `texto`, `paneles` (1 a 4 IDs existentes),
   `pausa` (0,2–0,8 s) y opcionalmente `rotulo` o `caption` con el nombre del
   personaje (texto u objeto `{"texto", "color", "posicion", "tamano"}`;
@@ -54,6 +55,27 @@ python .\pipeline\render.py --proyecto "F:\proyectos\ejemplo" --escala 0.5
 - `audio.py --modo`: `lineas`, `chatterbox` o `narracion` (alineación con
   faster-whisper local y `whisper_model_path` ya descargado). `--modo edge`
   está retirado y termina con error: no se usa Edge TTS ni voz online.
+- Repite `guion_lotes.py` con `--desde/--hasta` hasta cubrir todas las hojas
+  antes de `fusionar_guion.py`.
+
+### Rendimiento del guion
+
+- El guion se genera SIEMPRE con `herramientas\guion_lotes.py`; no leas las
+  hojas de contacto en el chat (`read`, `video_detail` o `video_analyze`). Una
+  hoja = una petición = 3–6 líneas: el contexto no crece y el proceso se
+  reanuda.
+- Procesa por bloques de 3–5 hojas; los `lotes\lote_XX.json` válidos se omiten
+  solos. Usa `--repetir` solo para regenerar un lote inválido o si el usuario
+  lo pide.
+- Antes de lanzar el guion, mira el tamaño de `hojas\sheet_XX.jpg`. Si supera
+  ~1,5 MP (p. ej. 1248×2500), añade `--max-px 1200000`: redimensiona la imagen
+  en memoria y no toca los JPG. Las etiquetas P001 deben seguir legibles.
+- Para 3–6 líneas basta `--max-tokens 700`; no subas de 1200 salvo que el
+  modelo corte respuestas.
+- La lentitud de visión suele venir del servidor: con `--no-mmproj-offload` el
+  encoder visual está en CPU. Para el guion basta un perfil corto (`work` 64k
+  o `fast` 32k) y, si la VRAM lo permite, `-Vision -MmprojGpu`. El usuario
+  reinicia Qwen; el agente no arranca ni detiene modelos.
 
 ## Voz y seguridad
 
@@ -69,6 +91,56 @@ python .\pipeline\render.py --proyecto "F:\proyectos\ejemplo" --escala 0.5
 - Borrador: `pipeline\render.py --escala 0.5`; después revisa con
   `/revisar-render` o la skill `estudio-local-qa`. No pases a render final sin
   revisar el borrador.
+- Encuadre: por defecto `assets.py` usa `"encuadre": "contain"` (imagen completa
+  centrada, sin recortar, con fondo desenfocado rellenando los lados). No lo
+  cambies a `"ancho"` salvo que el usuario lo pida. Si tocas `assets.py`, el
+  proyecto o los cortes, reejecuta `assets.py` antes del render.
+- Audio: `audio.py` recorta el silencio inicial/final de cada WAV al montar
+  `narracion.wav` y `timeline.json` (`recortar_silencios`, por defecto activo).
+  Ejecútalo antes de `assets.py`/`render.py` si cambian los WAV.
+- Antes de renderizar, `proyecto.json` **debe** tener música de fondo y SFX; no
+  renderices un capítulo solo con voz. El camino corto (recomendado para el
+  modelo local) es ejecutar el ayudante, que lee `build\timeline.json`, elige
+  una pista CC0 del catálogo local según las palabras del guion y reparte SFX
+  de escena con >= 12 s de separación:
+
+```powershell
+python .\herramientas\audio_ambiente.py --proyecto "F:\proyectos\ejemplo" --escribir
+```
+
+  - Sin `--escribir` solo imprime la propuesta en JSON y no toca `proyecto.json`.
+  - Con `--escribir` añade `musica` y `sfx` si faltan y conserva lo que ya
+    exista; usa `--forzar` para sustituirlos y `--situacion accion|suspense|
+    tension|emotivo|nostalgia|dramatico` para forzar el ánimo de la música.
+  - El ayudante no descarga nada ni toca los WAV originales; los nombres que
+    escribe existen siempre en `musica-fondo\` y `sfx-locales\wav\` (evita por
+    defecto los `remotion_*.wav` salvo `--incluir-remotion`).
+  - Si prefieres editar a mano, `proyecto.json` admite (usa el campo `inicio`
+    de cada línea en `build\timeline.json` como `en`):
+
+```json
+"musica": {"situacion": "dramatico", "volumen": 0.11, "entrada": 1.0, "salida": 1.5, "bucle": true},
+"sfx": [
+  {"en": 21.13, "archivo": "sub_drop.wav", "volumen": 0.24},
+  {"en": 32.98, "archivo": "notificacion.wav", "volumen": 0.20}
+]
+```
+
+  - `musica`: elige `archivo` o `situacion` del catálogo local
+    `musica-fondo\catalogo.json` (`dramatico`, `manga`, `accion`, `tension`,
+    `suspense`, `emotivo`, `nostalgia`, `cierre`, `explicativo`…); con voz usa
+    `volumen` 0,10–0,14, `entrada` 0,5–1,5 s y `salida` 0,75–2 s.
+  - `sfx`: 1–3 efectos por escena clave (impactos, noticias, transiciones,
+    revelaciones, pasos), no en cada línea; separa los efectos al menos 10 s.
+    Nombres habituales: `whoosh.wav`, `whoosh_corto.wav`, `sub_drop.wav`,
+    `riser.wav`, `pop.wav`, `notificacion.wav`, `impact_glass_001.wav`,
+    `impact_punch_001.wav`, `impact_soft_001.wav`,
+    `footstep_concrete_001.wav`. Catálogo completo en
+    `sfx-locales\catalogo.json`.
+  - Sin música, las pausas entre frases y el título/cierre suenan como silencios
+    largos aunque los WAV estén recortados. Comprueba el resultado con
+    `estudio_local.py qa --deep` (`silencedetect` no debe marcar huecos > 1 s
+    salvo títulos o pausas dramáticas justificadas).
 - `render.py` escribe `<slug>_render_report.json`; cualquier discrepancia de QA
   (resolución, FPS, audio o duración fuera de un fotograma) hace que termine
   con error.
@@ -82,11 +154,60 @@ python .\pipeline\render.py --proyecto "F:\proyectos\ejemplo" --escala 0.5
   generan siempre.
 - QA manual: `python "F:\IA en local\estudio_local.py" qa "<mp4>" --width <w> --height <h> --fps <fps> [--deep] [--revision-visual]`.
 
+## Receta para el modelo local (paso a paso)
+
+Sigue este orden sin saltarte pasos ni pedir servicios externos. Sustituye
+`$P` por la ruta del proyecto (la carpeta que contiene `proyecto.json`).
+
+1. Comprueba `$P\proyecto.json` y `$P\build\timeline.json`. Si el usuario movió
+   la carpeta, usa la ruta nueva; no busques por todo el disco.
+2. Voz/timeline: si los WAV o `guion.json` cambiaron, ejecuta
+   `python .\herramientas\audio.py --proyecto "$P"` para regenerar
+   `build\voice\narracion.wav`, `build\timeline.json` y los `.srt/.ass`.
+3. Encuadre: confirma `"encuadre": "contain"` (valor por defecto) y
+   `"recortar_silencios": true` en `proyecto.json`. Ejecuta
+   `python .\pipeline\assets.py --proyecto "$P"` para recortar márgenes y
+   generar `build\bg`, `build\fg` y `build\paneles_meta.json`.
+4. Música y SFX: ejecuta
+   `python .\herramientas\audio_ambiente.py --proyecto "$P" --escribir`
+   (añade `--forzar` solo si quieres cambiar los que ya había, o `--situacion`
+   para fijar el ánimo). Al terminar, `proyecto.json` debe tener `musica` y
+   `sfx` no vacíos.
+5. Borrador: `python .\pipeline\render.py --proyecto "$P" --escala 0.5`.
+   Después ejecuta `python "F:\IA en local\estudio_local.py" qa "<borrador>"
+   --width 960 --height 540 --fps <fps> --deep --revision-visual`. No pases al
+   final si el QA no queda aprobado.
+6. Final 1080p: `python .\pipeline\render.py --proyecto "$P"`. El propio render
+   valida resolución, FPS, duración y audio, y escribe
+   `build\final\<slug>_render_report.json` y `<slug>_revision_visual.json`.
+7. Comprueba el resultado y resume al usuario la ruta del MP4, duración, si el
+   QA quedó `aprobado` y cuántos SFX/música se usaron.
+
+### Si el QA o el render fallan
+
+- `No existe proyecto.json`: la ruta está mal o la carpeta se movió; pide la
+  ruta correcta.
+- Avisos de silencio > 1 s entre escenas: falta `musica` o el volumen quedó
+  demasiado bajo; vuelve a ejecutar el paso 4 con `--escribir --forzar` y
+  comprueba que `build\timeline.json` tenga `lineas`.
+- Planos congelados (`freezedetect`): falta el margen de movimiento de
+  `contain`; reejecuta `assets.py` y `render.py` (la firma de caché de cada
+  shot cambia con `render_revision` y se regenera solo lo necesario).
+- Imagen muy recortada o ampliada: `proyecto.json` tiene `"encuadre": "ancho"`
+  o los cortes no tienen márgenes blancos recortados; vuelve a `contain` y
+  reejecuta `assets.py`.
+- Pico de audio a 0 dBFS: el limitador final ya actúa; baja el volumen de la
+  música/SFX o de la voz en `proyecto.json` en lugar de subir nada.
+- No inicies ni detengas Qwen, Chatterbox ni servidores; si un paso de voz
+  requiere Chatterbox, para y pide al usuario que lo genere con Qwen cerrado.
+
 ## Reglas
 
 - Todo local: sin APIs de pago, Edge TTS ni servicios externos. No uses
   `shell=True` desde Python; usa `shell=False` (y `npx.cmd`/`npm.cmd` si hace
   falta en Remotion).
+- El guion se escribe con `guion_lotes.py`; no se leen hojas completas en el
+  chat salvo petición expresa del usuario.
 - No borres originales, `paginas/`, `hojas/` ni WAV del usuario.
 - Pruebas del módulo: `python -B -m unittest -v test_plan2.py` desde
   `estudio-manga`.

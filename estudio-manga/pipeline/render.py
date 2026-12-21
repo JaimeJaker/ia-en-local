@@ -356,6 +356,7 @@ def _render_signature(shot, idx, src, fg_src, meta, W, H, fg_ancho, fps, cfg):
         "fps": fps,
         "crf": cfg["crf"],
         "preset": cfg["preset"],
+        "render_revision": 2,
     }
     return hashlib.sha256(json.dumps(payload, sort_keys=True, ensure_ascii=False).encode("utf-8")).hexdigest()
 
@@ -368,8 +369,18 @@ def _write_cache_signature(path, signature):
 
 
 def kb_params(pid, idx, meta, H):
+    datos = meta.get(pid) if isinstance(meta, dict) else None
+    if isinstance(datos, dict) and datos.get("encuadre") == "contain":
+        h = int(hashlib.md5(pid.encode()).hexdigest(), 16)
+        pan = max(3, round(H * 0.012))
+        sx = 1 if h % 2 == 0 else -1
+        sy = 1 if (h // 2) % 2 == 0 else -1
+        return sx * pan, sy * max(2, pan // 2), (1.0, 1.02, 1.04)[h % 3]
     if pid.startswith("_"):
-        return 60, 40, 1.03
+        h = int(hashlib.md5(pid.encode()).hexdigest(), 16)
+        sx = 1 if h % 2 == 0 else -1
+        sy = 1 if (h // 2) % 2 == 0 else -1
+        return sx * max(3, round(H * 0.012)), sy * max(2, round(H * 0.008)), 1.03
     h = int(hashlib.md5(pid.encode()).hexdigest(), 16)
     ax, ay = PRESETS[h % len(PRESETS)]
     zoom = (1.02, 1.05, 1.08)[h % 3]
@@ -469,9 +480,32 @@ def render_shot(shot, idx, d, meta, W, H, fg_ancho, fps, cfg):
     W2, H2 = 2 * W, 2 * H
     t = max(dur, 0.1)
     x0, y0 = (W2 - W) // 2, (H2 - H) // 2
-    ex = f"{x0}+{ax}*(2*t/{t:.3f}-1)"
-    ey = f"{y0}+{ay}*(2*t/{t:.3f}-1)"
-    fg_w = int(round(2 * fg_ancho * zoom))
+    escala_render = W / float(cfg.get("ancho") or W)
+    datos = meta.get(pid) if isinstance(meta, dict) else None
+    fg_proyecto = fg_ancho
+    fg_alto_proyecto = None
+    if pid.startswith("_"):
+        fg_proyecto = float(cfg.get("ancho") or W)
+    elif isinstance(datos, dict) and isinstance(datos.get("fg_w"), (int, float)) and datos["fg_w"] > 0:
+        fg_proyecto = float(datos["fg_w"])
+        if isinstance(datos.get("fg_h"), (int, float)) and datos["fg_h"] > 0:
+            fg_alto_proyecto = float(datos["fg_h"])
+    fg_w = max(2, int(round(fg_proyecto * escala_render * zoom)))
+    if not pid.startswith("_") and not (isinstance(datos, dict) and "encuadre" in datos):
+        # Metadatos antiguos (sin encuadre): conserva el tamaño histórico.
+        fg_w = max(2, int(round(2 * fg_proyecto * escala_render * zoom)))
+    if (datos and datos.get("encuadre") == "contain") or pid.startswith("_"):
+        # Movimiento suave dentro del margen libre: el panel nunca se recorta.
+        margen_x = max(0, abs(W - fg_w) // 2)
+        ax = max(-margen_x, min(margen_x, ax))
+        if fg_alto_proyecto:
+            fg_h = fg_w * fg_alto_proyecto / fg_proyecto
+        else:
+            fg_h = fg_w * H / float(W)
+        margen_y = max(0, int(abs(H - fg_h) // 2))
+        ay = max(-margen_y, min(margen_y, ay))
+    ex = f"{x0}{ax:+d}*(2*t/{t:.3f}-1)"
+    ey = f"{y0}{ay:+d}*(2*t/{t:.3f}-1)"
     salida_crop = "[v]" if overlay is None else "[v0]"
     graph = (
         f"[0:v]scale={W2}:{H2}[b];"
@@ -606,7 +640,8 @@ def main():
         filter_complex = ";".join(cadenas + [
             "".join(mezclas)
             + f"amix=inputs={len(mezclas)}:duration=first:"
-              "dropout_transition=0:normalize=0[a]"
+              "dropout_transition=0:normalize=0,"
+              "alimiter=limit=0.89:attack=5:release=50:level=disabled[a]"
         ])
         correr_ffmpeg([
             "-i", mudo, "-i", wav, *entradas_extra,
