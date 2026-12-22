@@ -19,7 +19,16 @@ import math
 import os
 import re
 
-from comun import cargar_json, cargar_proyecto, dirs, guardar_json, natural_key
+from comun import (
+    cargar_json,
+    cargar_glosario_serie,
+    cargar_proyecto,
+    dirs,
+    guardar_json,
+    natural_key,
+)
+from contratos import MAX_PANELES_SIMULTANEOS
+from guion import texto_canonico
 
 
 def lineas_de(obj):
@@ -58,6 +67,7 @@ def main():
 
     cfg = cargar_proyecto(args.proyecto)
     d = dirs(cfg)
+    glosario = cargar_glosario_serie(d["raiz"])
     carpeta = args.lotes or d["lotes"]
     archivos = sorted((f for f in os.listdir(carpeta) if f.lower().endswith(".json")),
                       key=natural_key)
@@ -103,11 +113,17 @@ def main():
             if not texto:
                 errores_lote.append("línea sin texto")
                 continue
+            texto = texto_canonico(texto, glosario)
             bruto = campo(cruda, "paneles", "panels", "panel", defecto=[])
             if isinstance(bruto, str):
                 bruto = [bruto]
-            if not isinstance(bruto, list) or not 1 <= len(bruto) <= 4:
-                errores_lote.append(f"referencias inválidas para la línea «{texto[:40]}»")
+            if (not isinstance(bruto, list)
+                    or not 1 <= len(bruto) <= MAX_PANELES_SIMULTANEOS):
+                errores_lote.append(
+                    f"referencias inválidas para la línea «{texto[:40]}» "
+                    f"(1 panel por defecto; máximo {MAX_PANELES_SIMULTANEOS} "
+                    "si son acción/reacción simultánea)"
+                )
                 continue
             pids = []
             for p in bruto:
@@ -124,8 +140,8 @@ def main():
             except (TypeError, ValueError):
                 errores_lote.append(f"pausa inválida en «{texto[:40]}»")
                 continue
-            if not math.isfinite(pausa) or not 0.2 <= pausa <= 0.8:
-                errores_lote.append(f"pausa fuera del rango 0.2–0.8 en «{texto[:40]}»")
+            if not math.isfinite(pausa) or not 0.2 <= pausa <= 0.5:
+                errores_lote.append(f"pausa fuera del rango 0.2–0.5 en «{texto[:40]}»")
                 continue
             nueva = {"texto": texto, "paneles": pids, "pausa": round(pausa, 3)}
             rotulo = campo(cruda, "rotulo", "caption", defecto=None)
@@ -154,11 +170,16 @@ def main():
 
     for i, ln in enumerate(lineas, 1):
         ln["id"] = f"L{i:02d}"
+        if len(ln["paneles"]) > 1:
+            avisos.append(
+                f"L{i:02d} usa {len(ln['paneles'])} paneles: "
+                "solo si muestran acción/reacción simultánea."
+            )
 
     usado = {p for ln in lineas for p in ln["paneles"]}
     sin_usar = sorted(validos - usado)
     guion = {
-        "serie": cfg["serie"], "capitulo": cfg["capitulo"], "parte": cfg["parte"],
+        "serie": cfg["serie"], "capitulo": cfg["capitulo"],
         "voz": cfg["voz"], "rate": cfg["rate"],
         "lineas": lineas,
     }

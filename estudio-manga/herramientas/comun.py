@@ -34,9 +34,8 @@ RAIZ_TOOLKIT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 DEFAULTS = {
     "serie": "Serie",
     "capitulo": 1,
-    "parte": 1,
     "titulo": "RESUMEN",
-    "subtitulo": "PARTE 1",
+    "subtitulo": "",
     "siguiente": "",
     "personajes": "",
     "voz": "es-MX-JorgeNeural",
@@ -46,14 +45,17 @@ DEFAULTS = {
     "alto": 1080,
     "fg_ancho": 1280,
     "encuadre": "contain",
+    "modo_color": "auto",
+    "scroll_paneles_altos": True,
+    "subs_max_chars": 44,
     "recortar_silencios": True,
     "limpiar_voz": True,
     "filtro_voz": "",
     "crf": 20,
     "preset": "medium",
     "pausa_defecto": 0.25,
-    "titulo_dur": 4.0,
-    "cierre_dur": 4.5,
+    "titulo_dur": 0.0,
+    "cierre_dur": 0.0,
     "voz_chatterbox": "",
     "perfil_voz": "Neutral",
     "usar_director": False,
@@ -100,6 +102,8 @@ def dirs(cfg=None):
         "fg": os.path.join(raiz, "build", "fg"),
         "shots": os.path.join(raiz, "build", "shots"),
         "voice": os.path.join(raiz, "build", "voice"),
+        "borrador": os.path.join(raiz, "build", "borrador"),
+        "preview": os.path.join(raiz, "build", "preview"),
         "final": os.path.join(raiz, "build", "final"),
         "subs": os.path.join(raiz, "build", "final", "subs"),
         "revision": os.path.join(raiz, "revision"),
@@ -111,12 +115,33 @@ def dirs(cfg=None):
 
 def slug(cfg):
     serie = re.sub(r"[^A-Za-z0-9]+", "_", str(cfg.get("serie", "serie"))).strip("_")
-    return f"{serie}_cap{int(cfg['capitulo']):02d}_parte{int(cfg.get('parte', 1))}"
+    return f"{serie}_cap{int(cfg['capitulo']):02d}"
+
+
+PAUSA_MIN = 0.2
+PAUSA_MAX = 0.5
 
 
 def cargar_json(ruta):
     with open(ruta, encoding="utf-8") as f:
         return json.load(f)
+
+
+def cargar_glosario_serie(raiz):
+    """Carga glosario_serie.json del proyecto o de su carpeta padre si existe."""
+    candidatos = [
+        os.path.join(raiz, "glosario_serie.json"),
+        os.path.join(os.path.dirname(os.path.abspath(raiz)), "glosario_serie.json"),
+    ]
+    for ruta in candidatos:
+        if os.path.isfile(ruta):
+            try:
+                datos = cargar_json(ruta)
+                if isinstance(datos, dict):
+                    return datos
+            except (OSError, ValueError):
+                continue
+    return {}
 
 
 def guardar_json(ruta, obj):

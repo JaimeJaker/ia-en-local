@@ -1,0 +1,19 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "manga-serie/v1",
+  "title": "Contrato de serie",
+  "type": "object",
+  "required": ["schema", "serie", "personajes"],
+  "properties": {
+    "schema": {"const": "manga-serie/v1"},
+    "serie": {"type": "string", "minLength": 1},
+    "personajes": {"type": "array"},
+    "relaciones": {"type": "array"},
+    "lugares": {"type": "array"},
+    "habilidades": {"type": "array"},
+    "hechos_confirmados": {"type": "array"},
+    "hilos_abiertos": {"type": "array"},
+    "estilo": {"type": "object"},
+    "configuracion": {"type": "object"}
+  }
+}

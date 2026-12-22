@@ -1,0 +1,15 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "manga-memoria/v1",
+  "title": "Contrato de memoria",
+  "type": "object",
+  "required": ["schema", "serie", "memoria_corta", "memoria_capitulo", "memoria_serie"],
+  "properties": {
+    "schema": {"const": "manga-memoria/v1"},
+    "serie": {"type": "string", "minLength": 1},
+    "memoria_corta": {"type": "object"},
+    "memoria_capitulo": {"type": "object"},
+    "memoria_serie": {"type": "object"},
+    "hilos_abiertos": {"type": "array"}
+  }
+}

@@ -1,0 +1,20 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "manga-escena/v1",
+  "title": "Contrato de escena",
+  "type": "object",
+  "required": ["schema", "id", "linea_inicio", "linea_fin"],
+  "properties": {
+    "schema": {"const": "manga-escena/v1"},
+    "id": {"type": "integer", "minimum": 1},
+    "linea_inicio": {"type": "string", "pattern": "^L[0-9]{2,}$"},
+    "linea_fin": {"type": "string", "pattern": "^L[0-9]{2,}$"},
+    "personajes": {"type": "array"},
+    "lugar": {"type": ["string", "null"]},
+    "conflicto": {"type": ["string", "null"]},
+    "acciones": {"type": "array"},
+    "consecuencia": {"type": ["string", "null"]},
+    "animo": {"type": ["string", "null"]},
+    "hechos": {"type": "array"}
+  }
+}

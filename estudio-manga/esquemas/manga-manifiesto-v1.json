@@ -1,0 +1,13 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "manga-manifiesto/v1",
+  "title": "Contrato de manifiesto",
+  "type": "object",
+  "required": ["schema", "serie", "capitulo", "etapas"],
+  "properties": {
+    "schema": {"const": "manga-manifiesto/v1"},
+    "serie": {"type": "string", "minLength": 1},
+    "capitulo": {"type": "integer", "minimum": 1},
+    "etapas": {"type": "object"}
+  }
+}

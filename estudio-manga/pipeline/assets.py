@@ -46,13 +46,149 @@ def fuente(px):
     return ImageFont.load_default()
 
 
+def _recortar_banda_blanca_con_marco(gris, umbral):
+    """Recorta bandas blancas externas y líneas finas de marco (<=4px) con blanco detrás."""
+    w, h = gris.size
+    if w < 16 or h < 16:
+        return (0, 0, w, h)
+    step_x = max(1, w // 128)
+    step_y = max(1, h // 128)
+    px = gris.load()
+
+    def fila_blanca(y):
+        muestras = range(0, w, step_x)
+        blancas = sum(1 for x in muestras if px[x, y] >= umbral)
+        return blancas / max(1, len(muestras)) >= 0.97
+
+    def col_blanca(x, y0, y1):
+        muestras = range(y0, y1, step_y)
+        blancas = sum(1 for y in muestras if px[x, y] >= umbral)
+        return blancas / max(1, len(muestras)) >= 0.97
+
+    y0 = 0
+    while y0 < h and fila_blanca(y0):
+        y0 += 1
+    y1 = h
+    while y1 > y0 and fila_blanca(y1 - 1):
+        y1 -= 1
+
+    # Si tras el primer recorte hay una línea fina de marco (<=4px) seguida de >=6px blancos, saltar el marco
+    if y1 - y0 > 20:
+        borde = y0
+        while borde < min(y1, y0 + 5) and not fila_blanca(borde):
+            borde += 1
+        if y0 < borde <= y0 + 4:
+            tras = borde
+            while tras < y1 and fila_blanca(tras):
+                tras += 1
+            if tras - borde >= 6:
+                y0 = tras
+
+        borde_inf = y1 - 1
+        while borde_inf >= max(y0, y1 - 5) and not fila_blanca(borde_inf):
+            borde_inf -= 1
+        if y1 - 5 <= borde_inf < y1 - 1:
+            tras_inf = borde_inf
+            while tras_inf >= y0 and fila_blanca(tras_inf):
+                tras_inf -= 1
+            if borde_inf - tras_inf >= 6:
+                y1 = tras_inf + 1
+
+    x0 = 0
+    while x0 < w and col_blanca(x0, y0, y1):
+        x0 += 1
+    x1 = w
+    while x1 > x0 and col_blanca(x1 - 1, y0, y1):
+        x1 -= 1
+
+    if x1 - x0 > 20:
+        borde_izq = x0
+        while borde_izq < min(x1, x0 + 5) and not col_blanca(borde_izq, y0, y1):
+            borde_izq += 1
+        if x0 < borde_izq <= x0 + 4:
+            tras_izq = borde_izq
+            while tras_izq < x1 and col_blanca(tras_izq, y0, y1):
+                tras_izq += 1
+            if tras_izq - borde_izq >= 6:
+                x0 = tras_izq
+
+        borde_der = x1 - 1
+        while borde_der >= max(x0, x1 - 5) and not col_blanca(borde_der, y0, y1):
+            borde_der -= 1
+        if x1 - 5 <= borde_der < x1 - 1:
+            tras_der = borde_der
+            while tras_der >= x0 and col_blanca(tras_der, y0, y1):
+                tras_der -= 1
+            if borde_der - tras_der >= 6:
+                x1 = tras_der + 1
+    return (x0, y0, x1, y1)
+
+
+def _recortar_bandas_negras(im, umbral=32, profundidad=6):
+    """Recorta bandas negras externas uniformes; conserva marcos finos <=3 px."""
+    gris = im.convert("L")
+    w, h = gris.size
+    if w < 16 or h < 16:
+        return (0, 0, w, h)
+    px = gris.load()
+
+    def fila_uniforme_negra(y):
+        muestras = [px[x, y] for x in range(0, w, max(1, w // 128))]
+        medio = sum(muestras) / len(muestras)
+        variacion = max(muestras) - min(muestras)
+        return medio <= umbral and variacion <= 10
+
+    def col_uniforme_negra(x, y0, y1):
+        muestras = [px[x, y] for y in range(y0, y1, max(1, (y1 - y0) // 128))]
+        if not muestras:
+            return False
+        medio = sum(muestras) / len(muestras)
+        variacion = max(muestras) - min(muestras)
+        return medio <= umbral and variacion <= 10
+
+    y0, y1 = 0, h
+    while y0 < h and y0 < profundidad and fila_uniforme_negra(y0):
+        y0 += 1
+    if y0 >= profundidad:
+        while y0 < h and fila_uniforme_negra(y0):
+            y0 += 1
+
+    y1 = h
+    while y1 - 1 >= y0 and h - y1 < profundidad and fila_uniforme_negra(y1 - 1):
+        y1 -= 1
+    if h - y1 >= profundidad:
+        while y1 - 1 >= y0 and fila_uniforme_negra(y1 - 1):
+            y1 -= 1
+
+    x0, x1 = 0, w
+    while x0 < w and x0 < profundidad and col_uniforme_negra(x0, y0, y1):
+        x0 += 1
+    if x0 >= profundidad:
+        while x0 < w and col_uniforme_negra(x0, y0, y1):
+            x0 += 1
+
+    while x1 - 1 >= x0 and w - x1 < profundidad and col_uniforme_negra(x1 - 1, y0, y1):
+        x1 -= 1
+    if w - x1 >= profundidad:
+        while x1 - 1 >= x0 and col_uniforme_negra(x1 - 1, y0, y1):
+            x1 -= 1
+    return (x0, y0, x1, y1)
+
+
 def recortar_margenes(im, umbral=UMBRAL_BLANCO, proporcion_minima=0.2):
-    """Quita los márgenes blancos que rodean al dibujo dentro de un corte."""
+    """Quita los márgenes blancos (y marcos finos externos) alrededor del dibujo."""
     gris = im.convert("L")
     caja = gris.point(lambda v: 255 if v < umbral else 0).getbbox()
     if not caja:
         return im
-    x0, y0, x1, y1 = caja
+    fx0, fy0, fx1, fy1 = _recortar_banda_blanca_con_marco(gris, umbral)
+    bx0, by0, bx1, by1 = _recortar_bandas_negras(im)
+    x0 = max(caja[0], fx0, bx0)
+    y0 = max(caja[1], fy0, by0)
+    x1 = min(caja[2], fx1, bx1)
+    y1 = min(caja[3], fy1, by1)
+    if x1 <= x0 or y1 <= y0:
+        x0, y0, x1, y1 = caja
     if (x1 - x0) * (y1 - y0) < proporcion_minima * im.width * im.height:
         return im
     pad = max(2, round(min(im.width, im.height) * 0.01))
@@ -60,12 +196,13 @@ def recortar_margenes(im, umbral=UMBRAL_BLANCO, proporcion_minima=0.2):
                     min(im.width, x1 + pad), min(im.height, y1 + pad)))
 
 
-def metricas_panel(im):
-    """Clasifica un panel por luminancia intermedia y croma.
+def metricas_panel(im, es_bn=False):
+    """Clasifica un panel por luminancia intermedia, croma y tinta.
 
     Devuelve ``mid`` (fracción de píxeles en luminancia 36..224), ``croma``
     (fracción de píxeles con color y brillo medios), ``tinta`` (fracción no
-    blanca), ``util`` y ``tipo`` (arte/texto/blanco).
+    blanca), ``util`` y ``tipo`` (arte/texto/blanco). En manga B/N (``es_bn``)
+    tolera ``croma`` cercano a cero si hay densidad de tinta y medios tonos.
     """
     muestra = im.convert("RGB")
     maxlado = 320
@@ -87,8 +224,11 @@ def metricas_panel(im):
     mascara = ImageChops.multiply(
         s_ch.point(lambda v: 255 if v > 45 else 0), mascara_v)
     croma = ImageStat.Stat(mascara).mean[0] / 255.0
-    util = bool(mid >= UMBRAL_MID
-                or (mid >= UMBRAL_MID_CROMA and croma >= UMBRAL_CROMA))
+    util = bool(
+        mid >= UMBRAL_MID
+        or (mid >= UMBRAL_MID_CROMA and croma >= UMBRAL_CROMA)
+        or (es_bn and tinta >= 0.09 and mid >= 0.05)
+    )
     if util:
         tipo = "arte"
     elif tinta < UMBRAL_TINTA:
@@ -250,13 +390,25 @@ def main():
     encuadre = str(cfg.get("encuadre") or "contain").strip().lower()
     if encuadre not in {"contain", "ancho"}:
         raise SystemExit("'encuadre' debe ser 'contain' (imagen completa) o 'ancho' (recorte vertical clásico).")
+    modo_color = str(cfg.get("modo_color") or "auto").strip().lower()
+    if modo_color == "bn":
+        es_bn = True
+    elif modo_color == "color":
+        es_bn = False
+    else:
+        muestra_croma = []
+        for p in paneles[:16]:
+            with Image.open(os.path.join(d["cortes"], p["archivo"])) as im_m:
+                muestra_croma.append(metricas_panel(im_m)["croma"])
+        es_bn = bool(muestra_croma and sum(1 for c in muestra_croma if c < 0.012) / len(muestra_croma) >= 0.85)
+
     meta = {}
     for p in paneles:
         pid = p["id"]
         ruta = os.path.join(d["cortes"], p["archivo"])
         original = Image.open(ruta).convert("RGB")
         im = recortar_margenes(original)
-        clasificacion = metricas_panel(original)
+        clasificacion = metricas_panel(original, es_bn=es_bn)
         fondo(im, W, H).save(os.path.join(d["bg"], pid + ".png"))
         fg, pan = figura(im, W, H, FG_W, encuadre)
         fg.save(os.path.join(d["fg"], pid + ".png"))
@@ -303,7 +455,7 @@ def main():
         meta[pid]["sustituto"] = sustituto or pid
     guardar_json(os.path.join(d["build"], "paneles_meta.json"), meta)
 
-    titulo_dur = float(cfg.get("titulo_dur", 4.0) or 0.0)
+    titulo_dur = float(cfg.get("titulo_dur", 0.0) or 0.0)
     if titulo_dur > 0:
         # --- portada ---
         p1 = Image.open(os.path.join(d["cortes"], paneles[0]["archivo"])).convert("RGB")
@@ -317,7 +469,7 @@ def main():
                 fill=(200, 200, 200), anchor="mm")
         base.save(os.path.join(d["bg"], "_titulo.png"))
 
-    cierre_dur = float(cfg.get("cierre_dur", 4.5) or 0.0)
+    cierre_dur = float(cfg.get("cierre_dur", 0.0) or 0.0)
     if cierre_dur > 0:
         # --- cierre ---
         pn = Image.open(os.path.join(d["cortes"], paneles[-1]["archivo"])).convert("RGB")

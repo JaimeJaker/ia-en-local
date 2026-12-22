@@ -6,6 +6,7 @@ Una hoja = una petición = 3–6 líneas. Reanuda sin repetir lotes ya hechos.
 
 Uso:
     python guion_lotes.py --proyecto "D:\\videos\\Player 12"
+    python guion_lotes.py --proyecto ...  # usa el proxy local en 127.0.0.1:8082
     python guion_lotes.py --proyecto ... --url http://127.0.0.1:8080/v1/chat/completions
     python guion_lotes.py --proyecto ... --desde 3 --hasta 6 --repetir
 
@@ -13,6 +14,7 @@ Requisitos: el servidor local con visión activo. No usa APIs de pago.
 """
 import argparse
 import base64
+import io
 import json
 import math
 import mimetypes
@@ -20,36 +22,101 @@ import os
 import time
 import urllib.request
 
-from comun import cargar_json, cargar_proyecto, dirs, guardar_json, natural_key
+from comun import (
+    cargar_json,
+    cargar_glosario_serie,
+    cargar_proyecto,
+    dirs,
+    guardar_json,
+    natural_key,
+)
+from contratos import MAX_PANELES_SIMULTANEOS
+from memoria import (
+    actualizar_memoria_corta,
+    cargar_memoria,
+    contexto_para_prompt,
+    guardar_memoria,
+)
+from guion import descripcion_glosario
+from PIL import Image
 
-PLANTILLA = """Eres guionista de resúmenes de manhwa en español neutro.
+PLANTILLA = """Eres guionista de resúmenes de manga, manhwa o webtoon en español neutro.
 
 Serie: {serie} · Capítulo {capitulo}
 Personajes conocidos: {personajes}
+{glosario}
 {contexto}
 
 Lee la hoja de contacto adjunta. Cada panel lleva una etiqueta amarilla:
 P001, P002, P003/1, P003/2... Usa SIEMPRE el ID base, sin /1 ni /2.
 
 Escribe entre 3 y 6 líneas NUEVAS que continúen el resumen, en orden de
-lectura de la hoja.
+lectura de la hoja. Devuelve SOLO un objeto JSON válido, sin markdown ni
+explicaciones:
+{{"lineas":[{{"texto":"Frase en español.","paneles":["P001"],"pausa":0.3}}]}}
 
-Devuelve SOLO un objeto JSON válido, sin markdown ni explicaciones:
-{{"lineas":[{{"texto":"Frase breve en español.","paneles":["P001"],"pausa":0.25}}]}}
+Estilo (resumen tipo guion manual):
+- Narrador de cuentos, tercera persona, pasado, español neutro. Cada línea:
+  1–2 frases (10–25 palabras), oración completa con verbo y sentido propio.
+- Leídas seguidas, las líneas de la escena deben sonar como un párrafo:
+  sujeto → acción → consecuencia → pensamiento o réplica indirecta.
+- Claridad antes que lirismo: di quién hace qué y por qué; nombres canónicos
+  (sin variantes) según Personajes conocidos, glosario o la hoja; si no está
+  claro quién es quién, describe sin inventar el nombre. «Nuestro protagonista»
+  con moderación.
+- Diálogo o pensamiento en estilo indirecto («le preguntó si…», «pensó que…»);
+  entre comillas solo cuando aporte.
+- Prohibido: etiquetas de hablante (NOMBRE:), acotaciones ((suspira)),
+  descripciones de viñeta («en la imagen se ve», «en este panel»), «Parte 1»,
+  números de panel en el texto, frases telegráficas sin verbo que no expliquen
+  nada, e inventar hechos, nombres o identidades que no estén en la hoja, la
+  premisa o el glosario.
+- Continuidad: enlaza con el contexto (últimas líneas) y con la hoja anterior;
+  sin repetir ideas ni contradecir lo ya narrado. Cada línea debe tener
+  contenido suficiente para dar un WAV de al menos ~1,5 s.
 
 Reglas:
-1. Una idea por línea; usa de 1 a 4 paneles por línea (3 o 4 solo si la acción lo requiere).
-2. Español neutro, presente narrativo, frases cortas.
-3. No inventes hechos que no se vean en la hoja.
-4. Conserva los nombres propios.
-5. pausa entre 0.2 y 0.8; usa 0.55 al cambiar de escena.
-6. Todos los paneles citados deben existir en la hoja.
-7. Opcional: añade "rotulo" con el nombre del personaje si aparece claramente en el panel.
+1. Una idea por línea; cita 1 panel por defecto. Se permiten hasta 3 paneles
+   en la misma pantalla solo si muestran una acción/reacción simultánea real;
+   nunca agrupes momentos distintos como collage. Puedes leer los paneles de solo
+   texto, onomatopeya o blanco como contexto, pero no los cites como panel
+   visual de una línea (después se excluyen del vídeo): únelos al panel visual
+   siguiente.
+2. Todos los paneles citados deben existir en la hoja y sin repetir el mismo.
+3. Ritmo y pausa: 0.2–0.5 s (0.3 por defecto). Acción/pelea 0.2–0.3; Drama o
+   flashback 0.3–0.5; Misterio o revelación 0.5 antes del giro.
+4. Fusiona «ADEMÁS», «MIENTRAS TANTO» u otros conectores con el panel visual
+   siguiente; no les des una línea sola (conector).
+5. Para P003/1 y P003/2, lee ambas partes juntas antes de redactar; cita el ID
+   base una sola vez y no repitas el sustituto de otra línea (panel partido).
+6. Añade "rotulo" en la primera aparición clara de personaje, lugar o
+   habilidad (máximo 64 caracteres).
+7. Mal vs Bien: Mal = frase telegráfica («Ella llora.»), nombre inventado o
+   asignado a quien no aparece, etiqueta NOMBRE:, descripción de viñeta,
+   collage de más de 3 paneles o «Parte 1». Bien = «Al llegar se quitó los zapatos y
+   los dejó tirados en el suelo, como si quisiera dejar atrás lo que la
+   esperaba.» con un solo panel y nombres canónicos solo si constan.
 """
 
+DEFAULT_URL = "http://127.0.0.1:8082/v1/chat/completions"
 
-def data_uri(ruta):
+
+def data_uri(ruta, max_px=0):
     mime = mimetypes.guess_type(ruta)[0] or "image/jpeg"
+    if max_px and max_px > 0:
+        with Image.open(ruta) as original:
+            imagen = original.convert("RGB")
+        if imagen.width * imagen.height > max_px:
+            escala = (max_px / (imagen.width * imagen.height)) ** 0.5
+            nuevo = (
+                max(1, int(imagen.width * escala)),
+                max(1, int(imagen.height * escala)),
+            )
+            imagen = imagen.resize(nuevo, Image.Resampling.LANCZOS)
+        buffer = io.BytesIO()
+        imagen.save(buffer, format="JPEG", quality=85, optimize=True)
+        b64 = base64.b64encode(buffer.getvalue()).decode("ascii")
+        return f"data:image/jpeg;base64,{b64}"
     with open(ruta, "rb") as f:
         b64 = base64.b64encode(f.read()).decode("ascii")
     return f"data:{mime};base64,{b64}"
@@ -132,7 +199,7 @@ def normalizar_lote(obj):
         pids = [str(p).strip().upper().split("/")[0] for p in pids]
         pausa = ln.get("pausa", ln.get("pause", 0.25))
         try:
-            pausa = min(max(float(pausa), 0.1), 1.5)
+            pausa = min(max(float(pausa), 0.2), 0.5)
         except (TypeError, ValueError):
             pausa = 0.25
         limpia = {"texto": texto, "paneles": pids, "pausa": round(pausa, 3)}
@@ -181,8 +248,13 @@ def validar_lote(obj, validos):
             paneles = [paneles]
         if not paneles:
             return f"La línea {index} no referencia ningún panel."
-        if not isinstance(paneles, list) or not 1 <= len(paneles) <= 4:
-            return f"La línea {index} debe referenciar entre 1 y 4 paneles."
+        if (not isinstance(paneles, list)
+                or not 1 <= len(paneles) <= MAX_PANELES_SIMULTANEOS):
+            return (
+                f"La línea {index} debe referenciar entre 1 y "
+                f"{MAX_PANELES_SIMULTANEOS} paneles "
+                "(1 por defecto; varios solo para acción/reacción simultánea)."
+            )
         if any(not isinstance(pid, str) or not pid.strip() for pid in paneles):
             return f"La línea {index} contiene un ID de panel vacío o inválido."
         if len({str(pid).strip().upper().split("/")[0] for pid in paneles}) != len(paneles):
@@ -199,8 +271,8 @@ def validar_lote(obj, validos):
                 pause = float(linea.get("pausa", linea.get("pause")))
             except (TypeError, ValueError):
                 return f"La línea {index} tiene una pausa inválida."
-            if not math.isfinite(pause) or not 0.2 <= pause <= 0.8:
-                return f"La línea {index} debe tener una pausa entre 0.2 y 0.8."
+            if not math.isfinite(pause) or not 0.2 <= pause <= 0.5:
+                return f"La línea {index} debe tener una pausa entre 0.2 y 0.5."
         rotulo = linea.get("rotulo") or linea.get("caption")
         if isinstance(rotulo, dict):
             rotulo = rotulo.get("texto") or rotulo.get("text") or rotulo.get("caption")
@@ -213,17 +285,25 @@ def validar_lote(obj, validos):
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--proyecto", default=None)
-    ap.add_argument("--url", default="http://127.0.0.1:8080/v1/chat/completions")
+    ap.add_argument("--url", default=DEFAULT_URL)
     ap.add_argument("--modelo", default="qwen4")
     ap.add_argument("--desde", type=int, default=1)
     ap.add_argument("--hasta", type=int, default=0)
     ap.add_argument("--repetir", action="store_true")
     ap.add_argument("--temperatura", type=float, default=0.2)
-    ap.add_argument("--max-tokens", type=int, default=1200)
+    ap.add_argument("--max-tokens", type=int, default=700)
+    ap.add_argument(
+        "--max-px", type=int, default=0,
+        help="Redimensiona la hoja en memoria para no superar N píxeles totales (0 = sin cambio).",
+    )
     args = ap.parse_args()
+    if args.max_px < 0:
+        raise SystemExit("--max-px debe ser 0 o mayor.")
 
     cfg = cargar_proyecto(args.proyecto)
     d = dirs(cfg)
+    glosario = cargar_glosario_serie(d["raiz"])
+    glosario_texto = descripcion_glosario(glosario)
     manifest_path = os.path.join(d["hojas"], "manifest.json")
     try:
         manifest = cargar_json(manifest_path)
@@ -245,6 +325,12 @@ def main():
     desde = max(1, args.desde)
     hasta = args.hasta or len(hojas)
     ultimas = []
+    memoria = cargar_memoria(d["raiz"], cfg["serie"])
+    lineas_memoria = []
+    memoria_corta = memoria.get("memoria_corta", {})
+    lineas_guardadas = memoria_corta.get("ultimas_lineas", [])
+    if isinstance(lineas_guardadas, list):
+        lineas_memoria.extend(lineas_guardadas)
     for n, hoja in enumerate(hojas, 1):
         if n < desde or n > hasta:
             continue
@@ -257,24 +343,33 @@ def main():
                 normalizado = normalizar_lote(existente) if error is None else None
                 if normalizado:
                     ultimas = normalizado["lineas"][-2:]
+                    lineas_memoria.extend(normalizado["lineas"])
+                    actualizar_memoria_corta(memoria, lineas_memoria)
+                    guardar_memoria(d["raiz"], memoria)
                     print(f"lote {n:02d}: ya existe y es válido para {hoja}, se omite")
                     continue
                 print(f"lote {n:02d}: existe pero no valida contra {hoja}; se regenerará ({error or 'sin líneas utilizables'})")
             except (OSError, json.JSONDecodeError) as exc:
                 print(f"lote {n:02d}: no se pudo leer; se regenerará ({exc})")
 
-        contexto = ""
+        contexto = contexto_para_prompt(memoria)
         if ultimas:
             previas = " ".join(x["texto"] for x in ultimas)
-            contexto = f"Contexto (últimas líneas): {previas}"
+            contexto = "\n".join(
+                parte for parte in (
+                    contexto,
+                    f"Últimas líneas de este lote: {previas}",
+                ) if parte
+            )
 
         prompt = PLANTILLA.format(
             serie=cfg["serie"], capitulo=cfg["capitulo"],
             personajes=cfg.get("personajes") or "(no especificados)",
+            glosario=glosario_texto or "(sin glosario canónico)",
             contexto=contexto).strip()
 
         print(f"lote {n:02d}: {hoja} ...", end="", flush=True)
-        imagen = data_uri(os.path.join(d["hojas"], hoja))
+        imagen = data_uri(os.path.join(d["hojas"], hoja), args.max_px)
         prompt_actual = prompt
         obj = None
         seg = 0.0
@@ -318,6 +413,9 @@ def main():
 
         guardar_json(destino, obj)
         ultimas = obj["lineas"][-2:]
+        lineas_memoria.extend(obj["lineas"])
+        actualizar_memoria_corta(memoria, lineas_memoria)
+        guardar_memoria(d["raiz"], memoria)
         print(f" {len(obj['lineas'])} líneas  {seg:.1f}s  "
               f"out={uso.get('completion_tokens')} tok")
 

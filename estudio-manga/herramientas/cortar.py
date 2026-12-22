@@ -35,18 +35,28 @@ def estadisticas_filas(im, escala=ESCALA, ancho=ANCHO_MUESTRA):
 
 def buscar_cortes(im, escala=ESCALA, hueco=HUECO_MIN, rango=RANGO_UNIFORME):
     stats, px_por_muestra = estadisticas_filas(im, escala)
-    cortes, inicio = [], None
+    cortes, inicio, media_inicio = [], None, None
     for i, (lo, hi, media) in enumerate(stats):
-        uniforme = (hi - lo) <= rango and (media >= 232 or media <= 22)
+        uniforme_extremo = (hi - lo) <= rango and (media >= 232 or media <= 22)
+        uniforme_color = (hi - lo) <= min(rango, 6)
+        uniforme = uniforme_extremo or uniforme_color
         if uniforme:
             if inicio is None:
                 inicio = i
+                media_inicio = media
+            elif abs(media - media_inicio) > 15:
+                n = i - inicio
+                if n * px_por_muestra >= hueco:
+                    cortes.append(int((inicio + i) / 2 * px_por_muestra))
+                inicio = i
+                media_inicio = media
         else:
             if inicio is not None:
                 n = i - inicio
                 if n * px_por_muestra >= hueco:
                     cortes.append(int((inicio + i) / 2 * px_por_muestra))
                 inicio = None
+                media_inicio = None
     if inicio is not None:
         n = len(stats) - inicio
         if n * px_por_muestra >= hueco:

@@ -1,0 +1,26 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "manga-linea/v1",
+  "title": "Contrato de linea de guion",
+  "type": "object",
+  "required": ["id", "texto", "paneles", "pausa"],
+  "properties": {
+    "schema": {"const": "manga-linea/v1"},
+    "id": {"type": "string", "pattern": "^L[0-9]{2,}$"},
+    "texto": {"type": "string", "minLength": 1},
+    "paneles": {
+      "type": "array",
+      "minItems": 1,
+      "maxItems": 3,
+      "items": {"type": "string", "pattern": "^P[0-9]{3,}$"},
+      "uniqueItems": true
+    },
+    "pausa": {"type": "number", "minimum": 0.2, "maximum": 0.5},
+    "personajes": {"type": "array"},
+    "accion": {"type": ["string", "null"]},
+    "consecuencia": {"type": ["string", "null"]},
+    "escena": {"type": ["integer", "null"]},
+    "motivo_visual": {"type": ["string", "null"]},
+    "hechos": {"type": "array"}
+  }
+}

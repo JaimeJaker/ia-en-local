@@ -21,12 +21,18 @@ import os
 import re
 import subprocess
 import sys
+import time
 from pathlib import Path
 
 sys.path.insert(0, os.path.join(
     os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "herramientas"))
 
-from comun import cargar_json, cargar_proyecto, correr_ffmpeg, dirs, ffmpeg, slug
+from comun import (
+    cargar_json, cargar_proyecto, correr_ffmpeg, dirs, ffmpeg, guardar_json, slug,
+)
+from contratos import MAX_PANELES_SIMULTANEOS, agrupar_paneles
+from montaje import analizar_montaje
+from qa_capitulo import registrar_estado_render, verificar_borrador_aprobado
 
 try:
     from PIL import Image, ImageDraw, ImageFont
@@ -183,7 +189,17 @@ def _volumen_0_1(valor, etiqueta):
     return float(valor)
 
 
-def preparar_sfx(cfg, total, fps):
+def _mapa_lineas(timeline):
+    if not isinstance(timeline, dict):
+        return {}
+    mapa = {}
+    for ln in timeline.get("lineas") or []:
+        if isinstance(ln, dict) and ln.get("id"):
+            mapa[str(ln["id"]).strip().upper()] = ln
+    return mapa
+
+
+def preparar_sfx(cfg, total, fps, timeline=None):
     """Normaliza `sfx` de proyecto.json a cues con archivo, inicio y volumen."""
     valor = cfg.get("sfx")
     if valor is None:
@@ -191,6 +207,7 @@ def preparar_sfx(cfg, total, fps):
     if not isinstance(valor, list):
         raise SystemExit("'sfx' debe ser una lista de objetos.")
     catalogo = _catalogo_por_archivo(SFX_CATALOGO, "efectos")
+    lineas_por_id = _mapa_lineas(timeline)
     cues = []
     for index, item in enumerate(valor, start=1):
         etiqueta = f"sfx {index}"
@@ -199,7 +216,23 @@ def preparar_sfx(cfg, total, fps):
         archivo = item.get("archivo")
         if not isinstance(archivo, str) or not archivo.strip():
             raise SystemExit(f"{etiqueta}: falta 'archivo'.")
-        if "frame" in item:
+        en_linea = item.get("en_linea") if "en_linea" in item else item.get("linea")
+        if en_linea is not None:
+            if not isinstance(en_linea, str) or not en_linea.strip():
+                raise SystemExit(f"{etiqueta}: 'en_linea' debe ser un ID de línea válido.")
+            if not lineas_por_id:
+                raise SystemExit(f"{etiqueta}: 'en_linea' requiere timeline.json.")
+            lid = en_linea.strip().upper()
+            if lid not in lineas_por_id:
+                raise SystemExit(
+                    f"{etiqueta}: la línea '{lid}' no está en la timeline."
+                )
+            offset = item.get("offset", 0.0)
+            if (isinstance(offset, bool) or not isinstance(offset, (int, float))
+                    or not math.isfinite(float(offset))):
+                raise SystemExit(f"{etiqueta}: 'offset' debe ser un número finito.")
+            inicio = max(0.0, float(lineas_por_id[lid]["inicio"]) + float(offset))
+        elif "frame" in item:
             frame = item["frame"]
             if (isinstance(frame, bool) or not isinstance(frame, (int, float))
                     or not math.isfinite(float(frame)) or float(frame) < 0):
@@ -228,33 +261,15 @@ def preparar_sfx(cfg, total, fps):
     return cues
 
 
-def preparar_musica(cfg, total):
-    """Acepta la cadena histórica `musica`/`musica_db` o un objeto de catálogo."""
-    valor = cfg.get("musica")
-    if valor is None or (isinstance(valor, str) and not valor.strip()):
-        return None
-    if isinstance(valor, str):
-        ruta = _resolver_recurso_local(valor, cfg["_raiz"], MUSICA_DIR)
-        if ruta is None:
-            print(f"AVISO: no existe la música configurada: {valor}")
-            return None
-        try:
-            db = float(cfg.get("musica_db", -22))
-        except (TypeError, ValueError):
-            db = -22.0
-        if not math.isfinite(db):
-            db = -22.0
-        db = max(-60.0, min(0.0, db))
-        return {"archivo": ruta, "usar_db": True, "volumen_db": round(db, 1),
-                "entrada": 0.0, "salida": 0.0, "bucle": True}
+def _dimensiones_musica(valor, catalogo, cfg, total, etiqueta="musica"):
+    """Normaliza un objeto de música (global o segmento) a un dict reproducible."""
     if not isinstance(valor, dict):
-        raise SystemExit("'musica' debe ser una ruta o un objeto JSON.")
-    catalogo = _catalogo_por_archivo(MUSICA_CATALOGO, "pistas")
+        raise SystemExit(f"{etiqueta} debe ser un objeto JSON.")
     archivo = valor.get("archivo")
     if not isinstance(archivo, str) or not archivo.strip():
         situacion = valor.get("situacion")
         if not isinstance(situacion, str) or not situacion.strip():
-            raise SystemExit("'musica' requiere 'archivo' o 'situacion'.")
+            raise SystemExit(f"{etiqueta} requiere 'archivo' o 'situacion'.")
         clave = situacion.strip().lower()
         elegido = next(
             (entrada for entrada in catalogo.values()
@@ -284,22 +299,238 @@ def preparar_musica(cfg, total):
         volumen = valor.get("volumen")
         if volumen is None:
             volumen = entrada.get("volumen_con_voz", 0.12)
-        resultado["volumen"] = round(_volumen_0_1(volumen, "musica: 'volumen'"), 3)
+        resultado["volumen"] = round(_volumen_0_1(volumen, f"{etiqueta}: 'volumen'"), 3)
     for campo in ("entrada", "salida"):
         numero = valor.get(campo, 0.5 if campo == "entrada" else 0.75)
         if (isinstance(numero, bool) or not isinstance(numero, (int, float))
                 or not math.isfinite(float(numero)) or float(numero) < 0):
-            raise SystemExit(f"musica: '{campo}' debe ser un número no negativo.")
+            raise SystemExit(f"{etiqueta}: '{campo}' debe ser un número no negativo.")
         resultado[campo] = round(min(float(numero), float(total)), 3)
     bucle = valor.get("bucle", True)
     if not isinstance(bucle, bool):
-        raise SystemExit("musica: 'bucle' debe ser true o false.")
+        raise SystemExit(f"{etiqueta}: 'bucle' debe ser true o false.")
     resultado["bucle"] = bucle
     return resultado
 
 
+def preparar_musica(cfg, total):
+    """Acepta la cadena histórica `musica`/`musica_db` o un objeto de catálogo."""
+    valor = cfg.get("musica")
+    if valor is None or (isinstance(valor, str) and not valor.strip()):
+        return None
+    if isinstance(valor, str):
+        ruta = _resolver_recurso_local(valor, cfg["_raiz"], MUSICA_DIR)
+        if ruta is None:
+            print(f"AVISO: no existe la música configurada: {valor}")
+            return None
+        try:
+            db = float(cfg.get("musica_db", -22))
+        except (TypeError, ValueError):
+            db = -22.0
+        if not math.isfinite(db):
+            db = -22.0
+        db = max(-60.0, min(0.0, db))
+        return {"archivo": ruta, "usar_db": True, "volumen_db": round(db, 1),
+                "entrada": 0.0, "salida": 0.0, "bucle": True}
+    if isinstance(valor, list):
+        raise SystemExit("'musica' es una lista de escenas; usa preparar_musicas().")
+    catalogo = _catalogo_por_archivo(MUSICA_CATALOGO, "pistas")
+    return _dimensiones_musica(valor, catalogo, cfg, total)
+
+
+def preparar_musicas(cfg, total, timeline=None):
+    """Devuelve una lista de segmentos de música; admite pista única o por escenas.
+
+    Cada segmento de `musica` (lista) puede llevar `en`/`inicio` (o `en_linea`)
+    y `hasta`/`fin` (o `hasta_linea`) para sonar solo en esa escena; sin ellos
+    ocupa toda la duración.
+    """
+    valor = cfg.get("musica")
+    if valor is None or (isinstance(valor, str) and not valor.strip()):
+        return []
+    if not isinstance(valor, list):
+        unico = preparar_musica(cfg, total)
+        return [unico] if unico else []
+    catalogo = _catalogo_por_archivo(MUSICA_CATALOGO, "pistas")
+    lineas_por_id = _mapa_lineas(timeline)
+    segmentos = []
+    for index, item in enumerate(valor, start=1):
+        etiqueta = f"musica[{index}]"
+        if not isinstance(item, dict):
+            raise SystemExit(f"{etiqueta} debe ser un objeto JSON.")
+        segmento = _dimensiones_musica(item, catalogo, cfg, total, etiqueta)
+        if segmento is None:
+            continue
+        en_linea = item.get("en_linea") if "en_linea" in item else item.get("inicio_linea")
+        if en_linea is not None:
+            if not isinstance(en_linea, str) or not en_linea.strip():
+                raise SystemExit(f"{etiqueta}: 'en_linea' debe ser un ID de línea válido.")
+            if not lineas_por_id:
+                raise SystemExit(f"{etiqueta}: 'en_linea' requiere timeline.json.")
+            lid = en_linea.strip().upper()
+            if lid not in lineas_por_id:
+                raise SystemExit(
+                    f"{etiqueta}: la línea '{lid}' no está en la timeline."
+                )
+            inicio = float(lineas_por_id[lid]["inicio"])
+        else:
+            inicio = item.get("en", item.get("inicio", 0.0))
+            if (isinstance(inicio, bool) or not isinstance(inicio, (int, float))
+                    or not math.isfinite(float(inicio)) or float(inicio) < 0):
+                raise SystemExit(f"{etiqueta}: 'en/inicio' debe ser un número no negativo.")
+            inicio = float(inicio)
+
+        hasta_linea = item.get("hasta_linea") if "hasta_linea" in item else item.get("fin_linea")
+        if hasta_linea is not None:
+            if not isinstance(hasta_linea, str) or not hasta_linea.strip():
+                raise SystemExit(f"{etiqueta}: 'hasta_linea' debe ser un ID de línea válido.")
+            if not lineas_por_id:
+                raise SystemExit(f"{etiqueta}: 'hasta_linea' requiere timeline.json.")
+            lid_fin = hasta_linea.strip().upper()
+            if lid_fin not in lineas_por_id:
+                raise SystemExit(
+                    f"{etiqueta}: la línea '{lid_fin}' no está en la timeline."
+                )
+            fin = float(lineas_por_id[lid_fin]["fin"])
+        else:
+            fin = item.get("hasta", item.get("fin", total))
+            if (isinstance(fin, bool) or not isinstance(fin, (int, float))
+                    or not math.isfinite(float(fin)) or float(fin) < 0):
+                raise SystemExit(f"{etiqueta}: 'hasta/fin' debe ser un número no negativo.")
+            fin = float(fin)
+
+        fin = min(fin, float(total))
+        if inicio >= float(total):
+            continue
+        if fin <= inicio:
+            print(f"AVISO: {etiqueta}: termina antes de empezar; se omite.")
+            continue
+        segmento["inicio"] = round(inicio, 3)
+        segmento["fin"] = round(fin, 3)
+        duracion = fin - inicio
+        segmento["entrada"] = round(min(segmento["entrada"], duracion), 3)
+        segmento["salida"] = round(min(segmento["salida"], duracion), 3)
+        segmento["en_linea"] = item.get("en_linea") or item.get("inicio_linea")
+        segmento["hasta_linea"] = item.get("hasta_linea") or item.get("fin_linea")
+        segmento["situacion"] = item.get("situacion")
+        segmentos.append(segmento)
+    segmentos.sort(key=lambda s: (s["inicio"], s["fin"], s["archivo"]))
+    return encadenar_musicas(segmentos, float(total))
+
+
+PUENTE_MUSICA_MAX = 3.0
+
+
+def encadenar_musicas(segmentos, total):
+    """Encadena segmentos contiguos y avisa de huecos, solapes o un solo ánimo."""
+    if not segmentos:
+        return segmentos
+    for i in range(len(segmentos) - 1):
+        actual, siguiente = segmentos[i], segmentos[i + 1]
+        hueco = float(siguiente["inicio"]) - float(actual["fin"])
+        if hueco > PUENTE_MUSICA_MAX:
+            print(
+                f"AVISO: hueco de música de {hueco:.2f}s entre "
+                f"{actual['inicio']:.2f}s y {siguiente['inicio']:.2f}s; "
+                "la cobertura debería ser continua (R12)."
+            )
+        elif hueco < -0.05:
+            print(
+                f"AVISO: segmentos de música solapados {abs(hueco):.2f}s entre "
+                f"{actual['inicio']:.2f}s y {siguiente['inicio']:.2f}s."
+            )
+    animos = []
+    for seg in segmentos:
+        clave = seg.get("situacion") or Path(seg["archivo"]).name
+        animos.append(str(clave).lower())
+    if len(set(animos)) < 2:
+        print(
+            "AVISO: la música usa un solo ánimo en todo el vídeo; "
+            "R12 pide 2–3 ánimos distintos por escenas."
+        )
+    for a, b in zip(segmentos, segmentos[1:]):
+        if a["archivo"] == b["archivo"]:
+            print(
+                "AVISO: la misma pista de música se repite en escenas contiguas: "
+                f"{Path(a['archivo']).name}."
+            )
+    return segmentos
+
+
+def _filtros_musica(segmento, total):
+    """Filtros FFmpeg de volumen y fundidos para un segmento de música."""
+    volumen = (f"volume={segmento['volumen_db']:.1f}dB" if segmento.get("usar_db")
+               else f"volume={segmento['volumen']:.3f}")
+    filtros = [volumen]
+    if segmento.get("entrada", 0) > 0:
+        filtros.append(
+            f"afade=t=in:st=0:d={min(segmento['entrada'], total):.3f}")
+    if segmento.get("salida", 0) > 0:
+        salida = min(segmento["salida"], total)
+        inicio_salida = max(0.0, total - salida)
+        filtros.append(
+            f"afade=t=out:st={inicio_salida:.3f}:d="
+            f"{min(salida, max(0.01, total - inicio_salida)):.3f}"
+        )
+    return filtros
+
+
+def _construir_grafo_musicas_escenas(musicas, sfx, total):
+    """Monta varios segmentos de música posicionados en sus escenas."""
+    cadenas, entradas, mezclas = [], [], []
+    cadenas.append("[1:a]asplit=2[narr_mix][narr_sc]")
+    mezclas.append("[narr_mix]")
+    mezclas_musica = []
+    for numero, segmento in enumerate(musicas):
+        if segmento.get("bucle", True):
+            entradas.extend(["-stream_loop", "-1"])
+        entradas.extend(["-i", segmento["archivo"]])
+        indice = 2 + numero
+        inicio = float(segmento.get("inicio", 0.0))
+        fin = float(segmento.get("fin", total))
+        duracion = max(0.05, min(fin, float(total)) - inicio)
+        filtros = [f"atrim=start=0:duration={duracion:.3f}",
+                   "asetpts=PTS-STARTPTS"]
+        filtros.extend(_filtros_musica(segmento, duracion))
+        if inicio > 0:
+            filtros.append(f"adelay=delays={int(round(inicio * 1000))}:all=1")
+        cadenas.append(f"[{indice}:a]{','.join(filtros)}[m{numero}]")
+        mezclas_musica.append(f"[m{numero}]")
+    if len(mezclas_musica) == 1:
+        cadenas.append(f"{mezclas_musica[0]}anull[bg]")
+    else:
+        cadenas.append(
+            f"{''.join(mezclas_musica)}amix=inputs={len(mezclas_musica)}:"
+            "duration=longest:dropout_transition=0:normalize=0[bg]"
+        )
+    cadenas.append(
+        "[bg][narr_sc]sidechaincompress="
+        "threshold=0.03:ratio=8:attack=30:release=500[duck]"
+    )
+    mezclas.append("[duck]")
+    indice = 2 + len(musicas)
+    for numero, cue in enumerate(sfx):
+        entradas.extend(["-i", cue["archivo"]])
+        retardo = int(round(cue["inicio"] * 1000))
+        cadenas.append(
+            f"[{indice}:a]volume={cue['volumen']:.3f},"
+            f"adelay=delays={retardo}:all=1[s{numero}]"
+        )
+        mezclas.append(f"[s{numero}]")
+        indice += 1
+    return cadenas, entradas, mezclas
+
+
 def construir_grafo_audio(musica, sfx, total):
-    """Devuelve (cadenas, entradas_extra, mezclas) para narrar con música/SFX."""
+    """Devuelve (cadenas, entradas_extra, mezclas) para narrar con música/SFX.
+
+    `musica` puede ser un dict (pista global, formato histórico) o una lista de
+    segmentos por escena (con `inicio`/`fin`). `sfx` puede ser una lista vacía.
+    """
+    if isinstance(musica, list):
+        if musica:
+            return _construir_grafo_musicas_escenas(musica, sfx, total)
+        musica = None
     if not musica and not sfx:
         return [], [], []
     cadenas, entradas, mezclas = [], [], []
@@ -310,17 +541,7 @@ def construir_grafo_audio(musica, sfx, total):
         cadenas.append("[1:a]asplit=2[narr_mix][narr_sc]")
         mezclas.append("[narr_mix]")
         base = "[2:a]"
-        volumen = (f"volume={musica['volumen_db']:.1f}dB" if musica.get("usar_db")
-                   else f"volume={musica['volumen']:.3f}")
-        filtros = [volumen]
-        if musica.get("entrada", 0) > 0:
-            filtros.append(f"afade=t=in:st=0:d={min(musica['entrada'], total):.3f}")
-        if musica.get("salida", 0) > 0:
-            salida = min(musica["salida"], total)
-            inicio_salida = max(0.0, total - salida)
-            filtros.append(
-                f"afade=t=out:st={inicio_salida:.3f}:d={min(salida, max(0.01, total - inicio_salida)):.3f}"
-            )
+        filtros = _filtros_musica(musica, float(total))
         cadenas.append(f"{base}{','.join(filtros)}[bg]")
         cadenas.append(
             "[bg][narr_sc]sidechaincompress="
@@ -362,7 +583,7 @@ def _render_signature(shot, idx, fuentes, meta, W, H, fg_ancho, fps, cfg):
         "fps": fps,
         "crf": cfg["crf"],
         "preset": cfg["preset"],
-        "render_revision": 3,
+        "render_revision": 5,
     }
     return hashlib.sha256(json.dumps(payload, sort_keys=True, ensure_ascii=False).encode("utf-8")).hexdigest()
 
@@ -429,7 +650,135 @@ def resolver_panel(pid, meta):
     return pid
 
 
-def build_shots(timeline, meta):
+def _ids_base_meta(meta):
+    def clave(pid):
+        coincidencia = re.fullmatch(r"P(\d+)", str(pid))
+        if coincidencia:
+            return (0, int(coincidencia.group(1)), "")
+        return (1, 0, str(pid))
+
+    return sorted(
+        (pid for pid, datos in meta.items()
+         if isinstance(datos, dict) and "parte_de" not in datos),
+        key=clave,
+    )
+
+
+def _panel_util(pid, meta):
+    datos = meta.get(pid) if isinstance(meta, dict) else None
+    return (isinstance(datos, dict) and datos.get("util") is not False
+            and "parte_de" not in datos)
+
+
+def _vecino_util(pid, meta, orden, evitar=(), distancia_max=2):
+    if pid not in orden:
+        return None
+    indice = orden.index(pid)
+    for distancia in range(1, distancia_max + 1):
+        for posicion in (indice + distancia, indice - distancia):
+            if 0 <= posicion < len(orden):
+                candidato = orden[posicion]
+                if candidato in evitar:
+                    continue
+                if _panel_util(candidato, meta):
+                    return candidato
+    return None
+
+
+def _resolver_lineas(lineas, meta):
+    """Sustituye paneles sin arte evitando reutilizar los de líneas vecinas."""
+    orden = _ids_base_meta(meta)
+    resueltos = []
+    for i, ln in enumerate(lineas):
+        ids = ln["paneles"]
+        previos = set(resueltos[-1]) if resueltos else set()
+        siguientes = set()
+        for siguiente in lineas[i + 1:i + 3]:
+            for pid in siguiente["paneles"]:
+                if _panel_util(pid, meta):
+                    siguientes.add(pid)
+        explicitos = {pid for pid in ids if _panel_util(pid, meta)}
+        linea = []
+        for pid in ids:
+            datos = meta.get(pid) or {}
+            if datos.get("util") is not False:
+                if pid not in linea:
+                    linea.append(pid)
+                continue
+            fijo = datos.get("sustituto")
+            if not (isinstance(fijo, str) and fijo in meta and _panel_util(fijo, meta)):
+                fijo = _vecino_util(pid, meta, orden)
+            if not fijo:
+                continue
+            if fijo in linea or fijo in explicitos:
+                continue
+            if fijo in previos or fijo in siguientes:
+                if explicitos or linea:
+                    continue
+                alternativa = _vecino_util(
+                    pid, meta, orden,
+                    evitar=set(linea) | explicitos | previos | siguientes,
+                )
+                if alternativa:
+                    fijo = alternativa
+                elif datos.get("tipo") == "texto":
+                    fijo = pid
+            if fijo not in linea:
+                linea.append(fijo)
+        if not linea:
+            for pid in ids:
+                datos = meta.get(pid) or {}
+                fijo = datos.get("sustituto")
+                if len(ids) == 1 and datos.get("tipo") == "texto":
+                    linea.append(pid)
+                    break
+                if isinstance(fijo, str) and fijo in meta and _panel_util(fijo, meta):
+                    linea.append(fijo)
+                    break
+        if not linea:
+            linea = [ids[0]]
+        resueltos.append(linea)
+    return resueltos
+
+
+def _expandir_partes(resueltos, meta):
+    """Asigna subtrozos de paneles altos a líneas repetidas o a una sola línea."""
+    apariciones = {}
+    for i, ids in enumerate(resueltos):
+        for pid in ids:
+            datos = meta.get(pid) or {}
+            partes = datos.get("partes")
+            if (isinstance(partes, list) and partes
+                    and all(parte in meta for parte in partes)):
+                apariciones.setdefault(pid, []).append(i)
+    asignacion = {}
+    for pid, indices in apariciones.items():
+        partes = list(meta[pid]["partes"])
+        if len(indices) == 1:
+            asignacion[(indices[0], pid)] = partes
+        elif len(indices) <= len(partes):
+            for k, indice in enumerate(indices):
+                asignacion[(indice, pid)] = [partes[k]]
+        else:
+            for k, indice in enumerate(indices):
+                asignacion[(indice, pid)] = [partes[k % len(partes)]]
+    expandidos = []
+    for i, ids in enumerate(resueltos):
+        salida = []
+        for pid in ids:
+            for pieza in asignacion.get((i, pid), [pid]):
+                if pieza not in salida:
+                    salida.append(pieza)
+        expandidos.append(salida)
+    return expandidos
+
+
+def _dividir_grupos(piezas, maximo=MAX_PANELES_SIMULTANEOS):
+    """Reparte paneles en grupos secuenciales que no superen el máximo simultáneo."""
+    return agrupar_paneles(piezas, maximo)
+
+
+def build_shots(timeline, meta, scroll_altos=False):
     try:
         titulo = float(timeline["titulo"])
         cierre = float(timeline["cierre"])
@@ -443,7 +792,7 @@ def build_shots(timeline, meta):
     if not isinstance(lineas, list) or not lineas:
         raise SystemExit("La timeline debe contener al menos una línea narrada.")
 
-    shots = [{"panel": "_titulo", "start": 0.0, "end": titulo}] if titulo > 0 else []
+    entries = []
     previous_end = titulo
     for i, ln in enumerate(lineas):
         if not isinstance(ln, dict):
@@ -459,22 +808,15 @@ def build_shots(timeline, meta):
         if (not math.isfinite(start) or not math.isfinite(end)
                 or start < previous_end or end <= start or end > total - cierre):
             raise SystemExit(f"La línea {ln.get('id', i + 1)} tiene tiempos inválidos.")
-        if (not isinstance(ids, list) or not 1 <= len(ids) <= 4
+        if (not isinstance(ids, list) or not ids
                 or any(not isinstance(pid, str) or not pid for pid in ids)):
-            raise SystemExit(f"La línea {ln.get('id', i + 1)} debe referenciar entre 1 y 4 paneles.")
+            raise SystemExit(
+                f"La línea {ln.get('id', i + 1)} debe referenciar una lista no vacía "
+                "de paneles válidos."
+            )
         for pid in ids:
             if pid not in meta:
                 raise SystemExit(f"Panel inexistente {pid} en {ln['id']}")
-        resueltos = []
-        for pid in ids:
-            real = resolver_panel(pid, meta)
-            if real not in meta:
-                real = pid
-            if real not in resueltos:
-                resueltos.append(real)
-        if not resueltos:
-            raise SystemExit(f"La línea {ln['id']} no tiene paneles utilizables.")
-
         rotulo = normalizar_rotulo(ln.get("rotulo"))
         if i + 1 < len(lineas):
             next_line = lineas[i + 1]
@@ -488,32 +830,53 @@ def build_shots(timeline, meta):
                 )
         else:
             fin_extendido = total - cierre
+        entries.append({"ln": ln, "paneles": ids, "start": start, "end": end,
+                        "fin_extendido": fin_extendido, "rotulo": rotulo})
+        previous_end = end
 
-        if len(resueltos) >= 2:
-            shot = {"paneles": resueltos, "start": round(start, 3),
-                    "end": round(fin_extendido, 3)}
+    resueltos = _resolver_lineas(entries, meta)
+    expandidos = _expandir_partes(resueltos, meta)
+    shots = [{"panel": "_titulo", "start": 0.0, "end": titulo}] if titulo > 0 else []
+    for i, entry in enumerate(entries):
+        start = entry["start"]
+        fin_extendido = entry["fin_extendido"]
+        rotulo = entry["rotulo"]
+        pid_unico = resueltos[i][0] if len(resueltos[i]) == 1 else None
+        datos_unico = meta.get(pid_unico) or {} if pid_unico else {}
+        if scroll_altos and pid_unico and datos_unico.get("partes"):
+            shot = {
+                "panel": pid_unico,
+                "scroll": "vertical",
+                "start": round(start, 3),
+                "end": round(fin_extendido, 3),
+            }
             if rotulo:
                 shot["rotulo"] = rotulo
             shots.append(shot)
+            continue
+
+        piezas = expandidos[i]
+        secuencia_partes = len(resueltos[i]) == 1 and len(piezas) > 1
+        if len(resueltos[i]) == 1:
+            grupos = [[pieza] for pieza in piezas] if len(piezas) > 1 else [piezas]
         else:
-            pid = resueltos[0]
-            datos = meta.get(pid) if isinstance(meta, dict) else None
-            partes = datos.get("partes") if isinstance(datos, dict) else None
-            if (not isinstance(partes, list) or not partes
-                    or any(parte not in meta for parte in partes)):
-                partes = [pid]
-            n = len(partes)
-            span = end - start
-            for k, parte in enumerate(partes):
-                s = start + k * span / n
-                e = start + (k + 1) * span / n
-                if k == n - 1:
-                    e = fin_extendido
-                shot = {"panel": parte, "start": round(s, 3), "end": round(e, 3)}
-                if rotulo:
-                    shot["rotulo"] = rotulo
-                shots.append(shot)
-        previous_end = end
+            grupos = _dividir_grupos(piezas) or [resueltos[i][:1]]
+        cantidad = len(grupos)
+        span = (entry["end"] - start) if secuencia_partes else (fin_extendido - start)
+        for k, grupo in enumerate(grupos):
+            inicio = start + k * span / cantidad
+            fin = start + (k + 1) * span / cantidad
+            if k == cantidad - 1:
+                fin = fin_extendido
+            if len(grupo) >= 2:
+                shot = {"paneles": grupo, "start": round(inicio, 3),
+                        "end": round(fin, 3)}
+            else:
+                shot = {"panel": grupo[0], "start": round(inicio, 3),
+                        "end": round(fin, 3)}
+            if rotulo:
+                shot["rotulo"] = rotulo
+            shots.append(shot)
     if cierre > 0:
         shots.append({"panel": "_cierre", "start": total - cierre, "end": total})
     return shots
@@ -578,7 +941,10 @@ def _crear_tile(pid, d, cw, ch, destino, ss=2):
     pad = max(4, round(CW * 0.035))
     caja_w = max(2, CW - 2 * pad)
     caja_h = max(2, CH - 2 * pad)
-    fg.thumbnail((caja_w, caja_h), Image.Resampling.LANCZOS)
+    escala = min(caja_w / max(1, fg.width), caja_h / max(1, fg.height))
+    nuevo = (max(1, round(fg.width * escala)), max(1, round(fg.height * escala)))
+    if fg.size != nuevo:
+        fg = fg.resize(nuevo, Image.Resampling.LANCZOS)
     tile.paste(fg, ((CW - fg.width) // 2, (CH - fg.height) // 2))
     radio = max(6, round(CW * 0.022))
     mascara = Image.new("L", (CW, CH), 0)
@@ -595,35 +961,135 @@ def _crear_tile(pid, d, cw, ch, destino, ss=2):
 
 
 def _layout_collage(n, W, H):
+    """Distribuye dos o tres tarjetas sin mostrar más del máximo simultáneo."""
+    if n not in (2, MAX_PANELES_SIMULTANEOS):
+        raise SystemExit(
+            f"El collage solo admite de 2 a {MAX_PANELES_SIMULTANEOS} "
+            "paneles simultáneos."
+        )
     margen_x = round(W * 0.03)
     margen_y = round(H * 0.055)
     hueco = round(W * 0.022)
+    cw = (W - 2 * margen_x - hueco) // 2
+    x_derecha = margen_x + cw + hueco
     if n == 2:
-        cw = (W - 2 * margen_x - hueco) // 2
         ch = H - 2 * margen_y
         return [(margen_x, margen_y, cw, ch),
-                (margen_x + cw + hueco, margen_y, cw, ch)]
-    if n == 3:
-        margen_x = round(W * 0.024)
-        cw = (W - 2 * margen_x - 2 * hueco) // 3
-        ch = H - 2 * margen_y
-        return [(margen_x + k * (cw + hueco), margen_y, cw, ch)
-                for k in range(3)]
-    hueco_y = round(H * 0.03)
-    cw = (W - 2 * margen_x - hueco) // 2
+                (x_derecha, margen_y, cw, ch)]
+    hueco_y = round(H * 0.035)
     ch = (H - 2 * margen_y - hueco_y) // 2
-    celdas = []
-    for fila in range(2):
-        for col in range(2):
-            celdas.append((margen_x + col * (cw + hueco),
-                           margen_y + fila * (ch + hueco_y), cw, ch))
-    return celdas[:n]
+    y_inferior = margen_y + ch + hueco_y
+    x_centro = (W - cw) // 2
+    return [
+        (margen_x, margen_y, cw, ch),
+        (x_derecha, margen_y, cw, ch),
+        (x_centro, y_inferior, cw, ch),
+    ]
+
+
+def _render_scroll_vertical(shot, idx, d, meta, W, H, fg_ancho, fps, cfg):
+    """Renderiza un panel alto con paneo vertical continuo de arriba hacia abajo."""
+    pid = shot["panel"]
+    datos = meta.get(pid) or {}
+    src = datos.get("src")
+    corte_path = os.path.join(d["cortes"], src) if src else None
+    if not corte_path or not os.path.isfile(corte_path) or Image is None:
+        return None
+
+    from assets import recortar_margenes
+
+    with Image.open(corte_path) as raw_im:
+        im = recortar_margenes(raw_im.convert("RGB"))
+    escala_proj = W / float(cfg.get("ancho") or W)
+    scroll_w = min(round(W * 0.68), max(W // 2, round(float(fg_ancho) * escala_proj)))
+    scroll_w = max(2, scroll_w - (scroll_w % 2))
+    scroll_h = max(2, round(im.height * scroll_w / max(1, im.width)))
+    scroll_h = scroll_h - (scroll_h % 2)
+    if scroll_h <= H + 8:
+        return None
+
+    start = float(shot["start"])
+    end = float(shot["end"])
+    dur = max(0.05, end - start)
+    fps = max(1, int(fps))
+    n = max(1, int(round(end * fps)) - int(round(start * fps)))
+    dur_exacta = n / fps
+
+    fuentes = {
+        "background": os.path.join(d["bg"], pid + ".png"),
+        "corte": corte_path,
+    }
+    overlay = None
+    if shot.get("rotulo"):
+        overlay = crear_overlay_rotulo(
+            shot["rotulo"], W, H, os.path.join(d["build"], "overlays"))
+        fuentes["rotulo"] = overlay
+
+    out = os.path.join(d["shots"], f"shot_{idx:03d}.mp4")
+    signature = _render_signature(shot, idx, fuentes, meta, W, H, fg_ancho, fps, cfg)
+    cache_file = out + ".cache.json"
+    try:
+        with open(cache_file, encoding="utf-8") as handle:
+            cached = json.load(handle).get("signature")
+    except (OSError, ValueError, AttributeError):
+        cached = None
+    if os.path.exists(out) and os.path.getsize(out) > 10000 and cached == signature:
+        return out
+    try:
+        os.remove(cache_file)
+    except FileNotFoundError:
+        pass
+
+    base_png = os.path.join(d["shots"], f"shot_{idx:03d}_base.png")
+    fg_scroll_png = os.path.join(d["shots"], f"shot_{idx:03d}_scroll.png")
+    try:
+        _crear_base(pid, d, meta, W, H, fg_ancho, cfg, base_png, solo_fondo=True)
+        fg_resized = im.resize((scroll_w, scroll_h), Image.Resampling.LANCZOS)
+        fg_resized.save(fg_scroll_png)
+
+        denom = max(1, n - 1)
+        entradas = [
+            "-i", base_png,
+            "-loop", "1", "-framerate", str(fps), "-t", f"{dur_exacta:.3f}", "-i", fg_scroll_png,
+        ]
+        graph = (
+            f"[0:v]zoompan=z='1+0.0200*(on/{denom})':x='(iw-iw/zoom)/2':y='(ih-ih/zoom)/2':"
+            f"d={n}:s={W}x{H}:fps={fps}[v0];"
+            f"[1:v]format=rgba[fg];"
+            f"[v0][fg]overlay=x='(W-w)/2':y='(H-h)*clip(t/{dur_exacta:.3f},0,1)':"
+            f"eval=frame:format=auto[v1]"
+        )
+        actual = "v1"
+        if overlay is not None:
+            entradas += ["-loop", "1", "-framerate", str(fps), "-t", f"{dur_exacta:.3f}", "-i", overlay]
+            graph += f";[2:v]format=rgba[vr];[{actual}][vr]overlay=0:0:format=auto[v2]"
+            actual = "v2"
+        graph += f";[{actual}]format=yuv420p[v]"
+        correr_ffmpeg(entradas + [
+            "-filter_complex", graph, "-map", "[v]",
+            "-frames:v", str(n), "-r", str(fps),
+            "-c:v", "libx264", "-crf", str(cfg["crf"]),
+            "-preset", str(cfg["preset"]), "-pix_fmt", "yuv420p",
+            "-an", out], f"scroll {idx}")
+        _write_cache_signature(cache_file, signature)
+        print(f"  shot {idx:03d}  {pid}  {dur:.2f}s  scroll_vertical")
+    finally:
+        for ruta in (base_png, fg_scroll_png):
+            try:
+                os.remove(ruta)
+            except OSError:
+                pass
+    return out
 
 
 def render_shot(shot, idx, d, meta, W, H, fg_ancho, fps, cfg):
     paneles = shot.get("paneles")
     if isinstance(paneles, list) and len(paneles) >= 2:
         return _render_collage(shot, idx, d, meta, W, H, fg_ancho, fps, cfg)
+    if shot.get("scroll") == "vertical":
+        res = _render_scroll_vertical(shot, idx, d, meta, W, H, fg_ancho, fps, cfg)
+        if res is not None:
+            return res
     pid = shot["panel"]
     start = float(shot["start"])
     end = float(shot["end"])
@@ -689,6 +1155,11 @@ def render_shot(shot, idx, d, meta, W, H, fg_ancho, fps, cfg):
 
 def _render_collage(shot, idx, d, meta, W, H, fg_ancho, fps, cfg):
     paneles = shot["paneles"]
+    if not 2 <= len(paneles) <= MAX_PANELES_SIMULTANEOS:
+        raise SystemExit(
+            f"El collage admite como máximo {MAX_PANELES_SIMULTANEOS} "
+            "paneles simultáneos; los demás deben mostrarse en secuencia."
+        )
     start = float(shot["start"])
     end = float(shot["end"])
     dur = max(0.05, end - start)
@@ -788,13 +1259,17 @@ def _render_collage(shot, idx, d, meta, W, H, fg_ancho, fps, cfg):
 
 
 def split_text(texto, max_chars=92):
+    max_chars = min(46, max(42, int(max_chars)))
     palabras, out, cur = texto.split(), [], ""
     for w in palabras:
-        if len(cur) + len(w) + 1 > max_chars and cur:
-            out.append(cur)
-            cur = w
-        else:
-            cur = f"{cur} {w}".strip()
+        trozos = [w[index:index + max_chars]
+                  for index in range(0, len(w), max_chars)]
+        for trozo in trozos:
+            if len(cur) + len(trozo) + 1 > max_chars and cur:
+                out.append(cur)
+                cur = trozo
+            else:
+                cur = f"{cur} {trozo}".strip()
     if cur:
         out.append(cur)
     return out
@@ -818,7 +1293,7 @@ def ts_srt(t):
     return f"{h:02d}:{m:02d}:{s:02d},{ms:03d}"
 
 
-def escribir_subs(timeline, d, nombre, escala):
+def escribir_subs(timeline, d, nombre, escala, max_chars=44):
     ass = os.path.join(d["subs"], nombre + ".ass")
     srt = os.path.join(d["subs"], nombre + ".srt")
     fs = max(16, round(46 * escala))
@@ -840,7 +1315,7 @@ Style: Narr, Arial, {fs}, &H00FFFFFF, &H000000FF, &H00000000, &H80000000, 1, 0, 
 Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text
 """)
         for i, ln in enumerate(timeline["lineas"], 1):
-            piezas = split_text(ln["texto"])
+            piezas = split_text(ln["texto"], max_chars=max_chars)
             total = sum(len(p) for p in piezas)
             cur = ln["inicio"]
             for p in piezas:
@@ -895,6 +1370,7 @@ def recortar_timeline(timeline, hasta):
 
 
 def main():
+    inicio_proceso = time.perf_counter()
     ap = argparse.ArgumentParser()
     ap.add_argument("--proyecto", default=None)
     ap.add_argument("--escala", type=float, default=1.0)
@@ -908,6 +1384,8 @@ def main():
     cfg = cargar_proyecto(args.proyecto)
     d = dirs(cfg)
     esc = args.escala
+    if not math.isfinite(esc) or esc <= 0 or esc > 1:
+        raise SystemExit("--escala debe estar entre 0 y 1.")
     W, H = round(cfg["ancho"] * esc), round(cfg["alto"] * esc)
     fps = args.fps or int(cfg["fps"])
 
@@ -921,12 +1399,58 @@ def main():
         timeline_errors = validate_timeline(timeline)
         if timeline_errors:
             raise SystemExit("Timeline recortada inválida:\n  - " + "\n  - ".join(timeline_errors))
+    ancho_objetivo = int(cfg["ancho"])
+    alto_objetivo = int(cfg["alto"])
+    if args.hasta is not None:
+        etapa = "preview"
+    elif (W, H) == (ancho_objetivo, alto_objetivo):
+        etapa = "final"
+    elif (W, H) == (
+        round(ancho_objetivo * 0.5), round(alto_objetivo * 0.5)
+    ):
+        etapa = "borrador"
+    else:
+        raise SystemExit(
+            "Usa --escala 0.5 para el borrador o la resolución completa "
+            "para el final; --hasta crea una vista previa."
+        )
+    if etapa == "final":
+        aprobado, motivo = verificar_borrador_aprobado(d["raiz"])
+        if not aprobado:
+            raise SystemExit(
+                "Render final bloqueado: " + motivo
+                + ". Revisa el borrador antes del final."
+            )
     meta = cargar_json(os.path.join(d["build"], "paneles_meta.json"))
-    nombre = args.salida or slug(cfg)
-    if args.salida is None and args.hasta is not None and float(args.hasta) < total_original:
-        nombre = f"{nombre}_{float(args.hasta):g}s"
+    guion_path = os.path.join(d["raiz"], "guion.json")
+    guion = cargar_json(guion_path) if os.path.isfile(guion_path) else None
+    revision_montaje = analizar_montaje(timeline, meta, guion)
+    if revision_montaje["errores"]:
+        raise SystemExit(
+            "Montaje no aprobado:\n  - "
+            + "\n  - ".join(revision_montaje["errores"])
+        )
+    for aviso in revision_montaje["avisos"]:
+        print("AVISO montaje:", aviso)
+    base_nombre = args.salida or slug(cfg)
+    if etapa == "borrador":
+        nombre = f"{base_nombre}_borrador"
+    elif etapa == "preview":
+        nombre = (
+            f"{base_nombre}_{float(args.hasta):g}s"
+            if float(args.hasta) < total_original else f"{base_nombre}_preview"
+        )
+    else:
+        nombre = base_nombre
 
-    shots = build_shots(timeline, meta)
+    carpeta_etapa = d[etapa]
+    d_etapa = dict(d)
+    d_etapa["final"] = carpeta_etapa
+    d_etapa["subs"] = os.path.join(carpeta_etapa, "subs")
+    os.makedirs(d_etapa["subs"], exist_ok=True)
+
+    scroll_altos = bool(cfg.get("scroll_paneles_altos", True))
+    shots = build_shots(timeline, meta, scroll_altos=scroll_altos)
     print(f"shots: {len(shots)}  {W}x{H}@{fps}  duración {timeline['total']:.1f}s")
 
     rutas = [render_shot(s, i, d, meta, W, H, cfg["fg_ancho"], fps, cfg)
@@ -942,11 +1466,11 @@ def main():
     wav = os.path.join(d["voice"], "narracion.wav")
     if not os.path.exists(wav):
         raise SystemExit(f"Falta {wav}. Ejecuta audio.py primero.")
-    final = os.path.join(d["final"], nombre + ".mp4")
+    final = os.path.join(carpeta_etapa, nombre + ".mp4")
     total = float(timeline["total"])
-    musica = preparar_musica(cfg, total)
-    sfx = preparar_sfx(cfg, total, fps)
-    cadenas, entradas_extra, mezclas = construir_grafo_audio(musica, sfx, total)
+    musicas = preparar_musicas(cfg, total, timeline=timeline)
+    sfx = preparar_sfx(cfg, total, fps, timeline=timeline)
+    cadenas, entradas_extra, mezclas = construir_grafo_audio(musicas, sfx, total)
     if cadenas:
         filter_complex = ";".join(cadenas + [
             "".join(mezclas)
@@ -965,13 +1489,16 @@ def main():
                        "-b:a", "192k", "-t", f"{total:.3f}", "-shortest",
                        "-movflags", "+faststart", final], "mux")
     print("Vídeo:", final)
-    ass, srt = escribir_subs(timeline, d, nombre, esc)
+    ass, srt = escribir_subs(
+        timeline, d_etapa, nombre, esc,
+        max_chars=int(cfg.get("subs_max_chars", 44)),
+    )
     delivery = final
     if args.burn:
         probe = subprocess.run([ffmpeg(), "-hide_banner", "-filters"],
                                capture_output=True, text=True, timeout=15, check=False, shell=False)
         if probe.returncode == 0 and "subtitles" in (probe.stdout + probe.stderr):
-            quemado = os.path.join(d["final"], nombre + "_subtitled.mp4")
+            quemado = os.path.join(carpeta_etapa, nombre + "_subtitled.mp4")
             vf = srt.replace("\\", "/").replace(":", "\\:").replace("'", "\\'").replace(",", "\\,")
             correr_ffmpeg(["-i", final, "-vf", f"subtitles=filename='{vf}'",
                            "-c:v", "libx264", "-crf", str(cfg["crf"]),
@@ -1000,17 +1527,34 @@ def main():
         has_audio=metadata["has_audio"],
         findings=findings,
     )
+    report["stage"] = etapa
+    report["deep"] = True
+    report["video_sha256"] = _file_fingerprint(delivery)["sha256"]
+    report["elapsed_seconds"] = round(time.perf_counter() - inicio_proceso, 3)
+    report["warnings"] = list(
+        (metadata.get("quality") or {}).get("warnings") or []
+    )
     informe_visual = None
+    error_visual = None
     try:
         informe_visual = revisar_visual(
             delivery,
             quality=metadata.get("quality"),
             metadata=metadata,
-            salida=os.path.join(d["final"], nombre + "_revision_visual.json"),
+            salida=os.path.join(carpeta_etapa, nombre + "_revision_visual.json"),
         )
     except Exception as exc:  # la revisión visual no invalida el render objetivo
+        error_visual = str(exc)
         print(f"AVISO: no se pudo completar la revisión visual: {exc}")
-    report_path = os.path.join(d["final"], nombre + "_render_report.json")
+    if informe_visual and informe_visual.get("informe"):
+        visual_path = informe_visual["informe"]
+        visual_doc = cargar_json(visual_path)
+        visual_doc["stage"] = etapa
+        visual_doc["video_sha256"] = report["video_sha256"]
+        guardar_json(visual_path, visual_doc)
+    else:
+        visual_path = None
+    report_path = os.path.join(carpeta_etapa, nombre + "_render_report.json")
     with open(report_path, "w", encoding="utf-8") as handle:
         json.dump(report, handle, ensure_ascii=False, indent=2)
     print("Informe:", report_path)
@@ -1023,8 +1567,54 @@ def main():
         for finding in findings:
             print("  - " + finding)
     else:
-        print("QA: aprobado")
+        print("QA técnico: aprobado")
+    if error_visual:
+        print("Revisión visual: pendiente (" + error_visual + ")")
     print("Subtítulos:", ass)
+    ruta_resumen = None
+    if etapa == "final":
+        ruta_resumen = os.path.join(carpeta_etapa, nombre + "_resumen_qa.json")
+        resumen = {
+            "schema": "manga-final-summary/v1",
+            "estado": "rechazado" if findings else (
+                "requiere_revision_visual" if error_visual else "qa_tecnico_aprobado"
+            ),
+            "serie": cfg.get("serie"),
+            "capitulo": cfg.get("capitulo"),
+            "video": delivery,
+            "duracion_s": metadata["duration"],
+            "tiempo_render_s": report["elapsed_seconds"],
+            "resolucion": {
+                "ancho": metadata["width"],
+                "alto": metadata["height"],
+                "fps": metadata["fps"],
+            },
+            "qa_tecnico": {
+                "estado": report["status"],
+                "informe": report_path,
+                "hallazgos": findings,
+                "avisos": report["warnings"],
+            },
+            "revision_visual": {
+                "estado": informe_visual.get("estado") if informe_visual else "error",
+                "informe": visual_path,
+                "tramos_sospechosos": len(informe_visual.get("tramos") or [])
+                if informe_visual else None,
+                "error": error_visual,
+            },
+            "audio": {
+                "segmentos_musica": len(musicas),
+                "sfx": len(sfx),
+            },
+            "montaje": revision_montaje.get("metricas", {}),
+            "lineas_narradas": len(timeline.get("lineas") or []),
+        }
+        with open(ruta_resumen, "w", encoding="utf-8") as handle:
+            json.dump(resumen, handle, ensure_ascii=False, indent=2)
+        print("Resumen:", ruta_resumen)
+    registrar_estado_render(
+        d["raiz"], etapa, report, report_path, visual_path, ruta_resumen,
+    )
     if findings:
         raise SystemExit(1)
 

@@ -1,0 +1,20 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "manga-capitulo/v1",
+  "title": "Contrato de capitulo",
+  "type": "object",
+  "required": ["schema", "serie", "numero"],
+  "properties": {
+    "schema": {"const": "manga-capitulo/v1"},
+    "serie": {"type": "string", "minLength": 1},
+    "numero": {"type": "integer", "minimum": 1},
+    "personajes_activos": {"type": "array"},
+    "sucesos": {"type": "array"},
+    "revelaciones": {"type": "array"},
+    "hilos_abiertos": {"type": "array"},
+    "escenas": {"type": "array"},
+    "estado": {
+      "enum": ["pendiente", "paneles", "guion", "voz", "timeline", "montaje", "qa", "final"]
+    }
+  }
+}

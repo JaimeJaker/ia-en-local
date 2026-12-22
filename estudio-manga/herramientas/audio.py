@@ -19,20 +19,24 @@ Uso:
 """
 import argparse
 import array
+import copy
 import math
 import os
+import re
 import subprocess
 import sys
 import tempfile
 import wave
 from pathlib import Path
 
-from comun import cargar_json, cargar_proyecto, correr_ffmpeg, dirs, guardar_json, normalizar
+from comun import cargar_glosario_serie, cargar_json, cargar_proyecto, correr_ffmpeg, dirs, guardar_json, normalizar
+from guion import verificar_aprobacion
 
 from compartido.alineacion import alinear_texto
 from compartido.workflow import validate_timeline
 
 SR = 48000
+MIN_DURACION_LINEA_S = 1.5
 FILTRO_VOZ_DEFECTO = "deesser=i=0.55:m=0.5:f=0.5"
 
 
@@ -82,8 +86,19 @@ def convertir_wav(origen, destino, filtro=None):
 
 
 def leer_frames(ruta):
-    with wave.open(ruta, "rb") as w:
-        return w.readframes(w.getnframes()), w.getnframes()
+    try:
+        with wave.open(ruta, "rb") as w:
+            return w.readframes(w.getnframes()), w.getnframes()
+    except (EOFError, OSError, wave.Error) as exc:
+        raise SystemExit(f"Audio WAV inválido en {ruta}: {exc}") from exc
+
+
+def validar_duracion_linea(identificador, duracion):
+    if not math.isfinite(duracion) or duracion < MIN_DURACION_LINEA_S:
+        raise SystemExit(
+            f"El audio de {identificador} dura {duracion:.2f}s; "
+            f"debe durar al menos {MIN_DURACION_LINEA_S:.1f}s."
+        )
 
 
 def silencio(seg):
@@ -121,6 +136,67 @@ def buscar_audio(d, lid):
     return None
 
 
+def _mapa_pronunciacion(cfg):
+    glosario = cargar_glosario_serie(cfg["_raiz"])
+    mapa = {}
+    for fuente in (glosario.get("pronunciacion"), cfg.get("pronunciacion")):
+        if isinstance(fuente, dict):
+            for k, v in fuente.items():
+                if isinstance(k, str) and k.strip() and isinstance(v, str) and v.strip():
+                    mapa[k.strip()] = v.strip()
+    return mapa
+
+
+def _mapa_canonicos(cfg):
+    glosario = cargar_glosario_serie(cfg["_raiz"])
+    mapa = {}
+    canonicos = glosario.get("canonicos")
+    if isinstance(canonicos, dict):
+        mapa.update({
+            str(alias).strip(): str(canonico).strip()
+            for alias, canonico in canonicos.items()
+            if str(alias).strip() and str(canonico).strip()
+        })
+    aliases = glosario.get("aliases")
+    if isinstance(aliases, dict):
+        for canonico, lista in aliases.items():
+            nombre = str(canonico).strip()
+            if not nombre or not isinstance(lista, list):
+                continue
+            mapa[nombre] = nombre
+            for alias in lista:
+                if isinstance(alias, str) and alias.strip():
+                    mapa[alias.strip()] = nombre
+    proyecto = cfg.get("canonicos")
+    if isinstance(proyecto, dict):
+        mapa.update({
+            str(alias).strip(): str(canonico).strip()
+            for alias, canonico in proyecto.items()
+            if str(alias).strip() and str(canonico).strip()
+        })
+    return mapa
+
+
+def aplicar_pronunciacion(texto, mapa):
+    """Reemplaza nombres por su grafía fonética para TTS sin tocar guion.json."""
+    if not mapa or not texto:
+        return texto
+    salida = texto
+    for origen in sorted(mapa, key=len, reverse=True):
+        salida = re.sub(re.escape(origen), mapa[origen], salida)
+    return salida
+
+
+def aplicar_canonicos(texto, mapa):
+    """Unifica nombres visibles y de TTS usando el glosario de la serie."""
+    if not mapa or not texto:
+        return texto
+    salida = texto
+    for origen in sorted(mapa, key=len, reverse=True):
+        salida = re.sub(re.escape(origen), mapa[origen], salida)
+    return salida
+
+
 def modo_chatterbox(cfg, d, guion, guion_archivo="guion.json"):
     repo_root = Path(__file__).resolve().parents[2]
     python_exe = str(cfg.get("chatterbox_python") or os.environ.get("CHATTERBOX_PYTHON") or sys.executable)
@@ -130,6 +206,22 @@ def modo_chatterbox(cfg, d, guion, guion_archivo="guion.json"):
         raise SystemExit(f"No existe el entorno local de voz: {python_exe}")
     if not os.path.exists(batch_script):
         raise SystemExit(f"No existe el runner batch: {batch_script}")
+
+    mapa_canonicos = _mapa_canonicos(cfg)
+    mapa_pron = _mapa_pronunciacion(cfg)
+    if mapa_canonicos or mapa_pron:
+        guion_canonico = copy.deepcopy(guion)
+        guion_tts = copy.deepcopy(guion)
+        for ln in guion_canonico.get("lineas") or []:
+            if isinstance(ln, dict) and isinstance(ln.get("texto"), str):
+                ln["texto"] = aplicar_canonicos(ln["texto"], mapa_canonicos)
+        for ln in guion_tts.get("lineas") or []:
+            if isinstance(ln, dict) and isinstance(ln.get("texto"), str):
+                ln["texto"] = aplicar_canonicos(ln["texto"], mapa_canonicos)
+                ln["texto"] = aplicar_pronunciacion(ln["texto"], mapa_pron)
+        guion_path = os.path.join(d["voice"], "guion_tts_pronunciacion.json")
+        guardar_json(guion_path, guion_tts)
+        guion = guion_canonico
 
     args = [
         python_exe,
@@ -171,8 +263,8 @@ def modo_lineas(cfg, d, guion, forzar_reconvertir=False):
             pausa = float(ln.get("pausa", cfg["pausa_defecto"]))
         except (TypeError, ValueError):
             raise SystemExit(f"Pausa inválida en {ln.get('id', 'línea sin ID')}.")
-        if not math.isfinite(pausa) or not 0.2 <= pausa <= 0.8:
-            raise SystemExit(f"La pausa de {ln.get('id', 'línea sin ID')} debe estar entre 0.2 y 0.8.")
+        if not math.isfinite(pausa) or not 0.2 <= pausa <= 0.5:
+            raise SystemExit(f"La pausa de {ln.get('id', 'línea sin ID')} debe estar entre 0.2 y 0.5.")
         origen = buscar_audio(d, ln["id"])
         if not origen:
             raise SystemExit(
@@ -203,6 +295,7 @@ def modo_lineas(cfg, d, guion, forzar_reconvertir=False):
                 frames = recortado
                 n = len(frames) // 2
         dur = n / SR
+        validar_duracion_linea(ln["id"], dur)
         inicio = cursor
         fin = inicio + dur
         chunks.append(frames)
@@ -328,6 +421,7 @@ def modo_narracion(cfg, d, guion):
                     f"No se pudo asignar duración positiva a {line['id']}; "
                     "revisa la transcripción o usa WAVs individuales."
                 )
+            validar_duracion_linea(line["id"], end - start)
             previous_end = end
             item = {
                 "id": line["id"], "texto": line["texto"], "paneles": line["paneles"],
@@ -372,6 +466,9 @@ def main():
     cfg = cargar_proyecto(args.proyecto)
     d = dirs(cfg)
     guion = cargar_json(os.path.join(d["raiz"], args.guion))
+    aprobado, motivo_aprobacion = verificar_aprobacion(d["raiz"], guion)
+    if not aprobado:
+        raise SystemExit(motivo_aprobacion)
 
     modo = args.modo
     if modo == "auto":
@@ -385,7 +482,12 @@ def main():
     elif modo == "narracion":
         modo_narracion(cfg, d, guion)
     else:
-        modo_lineas(cfg, d, guion)
+        mapa_canonicos = _mapa_canonicos(cfg)
+        guion_visible = copy.deepcopy(guion)
+        for ln in guion_visible.get("lineas") or []:
+            if isinstance(ln, dict) and isinstance(ln.get("texto"), str):
+                ln["texto"] = aplicar_canonicos(ln["texto"], mapa_canonicos)
+        modo_lineas(cfg, d, guion_visible)
 
 
 if __name__ == "__main__":
